@@ -1,39 +1,24 @@
 name: Feature request
-description: Suggest a capability or an improvement.
-title: "[Feature]: "
-# labels 由模板自动打上，无需任何脚本或机器人。
+description: 新任务、指标、评测器或 Agent 接入
 labels: ["enhancement"]
 body:
-  - type: textarea
-    id: problem
+  - type: dropdown
+    id: kind
     attributes:
-      label: Problem
-      description: What are you unable to do today, and why does it matter?
+      label: 类型
+      options:
+        - 新任务 (task)
+        - 新指标 (metric)
+        - 新评测器 (evaluator)
+        - 新 Agent / Baseline
+        - 数据集
+        - 文档 / 工具
     validations:
       required: true
-
   - type: textarea
-    id: proposal
+    id: detail
     attributes:
-      label: Proposed solution
-      description: What should happen instead? Rough ideas are fine.
+      label: 说明
+      description: 目标、输入输出、如何评测（请参考 docs/README.md 的对应章节）
     validations:
       required: true
-
-  - type: textarea
-    id: alternatives
-    attributes:
-      label: Alternatives considered
-      description: Other approaches or workarounds you have tried.
-    validations:
-      required: false
-
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: How do we know this is done? Concrete and checkable.
-      placeholder: |
-        - [ ]
-    validations:
-      required: false

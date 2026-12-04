@@ -1,0 +1,33 @@
+{
+  "$schema": "../../src/gsblender_benchmark/schemas/task.schema.json",
+  "task_id": "understanding_attribute_count_001",
+  "category": "understanding",
+  "asset_id": "demo_vase",
+  "representation": "3DGS",
+  "difficulty": "easy",
+  "weight": 0.8,
+  "version": "1.0.0",
+  "evaluation_mode": "agent",
+  "seed": 5,
+  "tags": ["attribute", "opacity"],
+  "input": {
+    "instruction": "统计 Opacity 不低于 0.95 的 Gaussian 数量，并把答案以 {\"count\": <整数>} 返回。",
+    "camera": {"position": [0.0, -3.0, 0.6], "target": [0.0, 0.0, 0.0]},
+    "lighting": {"name": "studio"}
+  },
+  "constraints": {
+    "read_only": true,
+    "allowed_tools": ["describe_asset", "get_stats", "query_gaussians", "select_by_threshold", "get_selection_info"]
+  },
+  "expected_output": {"type": "number", "format": {"action": "answer", "arguments": {"count": "integer"}}},
+  "evaluation": {
+    "evaluator": "attribute_estimation",
+    "primary_metric": "count_accuracy",
+    "pass_threshold": 0.95,
+    "options": {"attribute": "opacity", "query": {"min": 0.95}}
+  },
+  "ground_truth": {
+    "expected_values": {"count": null},
+    "_note": "count 为 null 时由 Evaluator 依据 asset 的 opacity 数组与 evaluation.options.query 现场计算。"
+  }
+}

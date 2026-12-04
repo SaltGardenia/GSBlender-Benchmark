@@ -1,0 +1,10 @@
+# GSBlender IRGS 渲染器（需要安装 GSBlender + CUDA）。
+# 必须固定曝光/色彩管理/采样，否则 PSNR 类指标不可比。
+backend: gsblender
+renderer: IRGS
+settings:
+  resolution: 512
+  samples: 8
+  exposure: 1.0
+  color_space: sRGB
+  color_management: Filmic

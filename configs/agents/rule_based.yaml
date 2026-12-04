@@ -1,0 +1,5 @@
+type: rule-based
+expected_material: {}
+target_regions: []
+geometry_offset: []
+epsilon: 0.001

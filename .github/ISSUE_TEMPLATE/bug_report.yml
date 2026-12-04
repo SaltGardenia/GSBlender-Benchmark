@@ -1,46 +1,25 @@
 name: Bug report
-description: Something is broken or behaves unexpectedly.
-title: "[Bug]: "
-# labels 由模板自动打上，无需任何脚本或机器人。
+description: 报告一个可复现的问题
 labels: ["bug"]
 body:
   - type: textarea
-    id: what-happened
+    id: what
     attributes:
-      label: What happened
-      description: What did you expect, and what happened instead?
-      placeholder: |
-        Expected:
-        Actual:
+      label: 现象
+      description: 发生了什么，期望什么
     validations:
       required: true
-
   - type: textarea
-    id: reproduce
+    id: repro
     attributes:
-      label: Steps to reproduce
-      description: Minimal steps that reliably trigger the bug.
-      placeholder: |
-        1.
-        2.
-        3.
+      label: 复现步骤
+      description: 命令、配置、任务 ID；如有轨迹请附 `runs/<run>/traces/<task>.json`
     validations:
       required: true
-
   - type: input
-    id: version
+    id: env
     attributes:
-      label: Version
-      description: The release or commit you are running.
-      placeholder: v1.2.3
-
-  - type: textarea
-    id: environment
-    attributes:
-      label: Environment
-      description: OS, runtime version, anything relevant.
-      placeholder: |
-        OS:
-        Runtime:
+      label: 环境
+      description: OS / Python / benchmark 版本（`gsbench --version`）/ 渲染器
     validations:
-      required: false
+      required: true

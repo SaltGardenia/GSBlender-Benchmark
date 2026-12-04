@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SaltGardenia/GSBlender-Benchmark/schemas/replay_trace.schema.json",
+  "title": "GSBlender Benchmark ReplayTrace",
+  "description": "一次任务运行的完整轨迹，可用于 Exact Replay / 对比分析。",
+  "type": "object",
+  "required": ["schema_version", "trace_id", "task_id", "agent", "environment", "initial_state", "events", "final_state"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "replay/v1" },
+    "trace_id": { "type": "string", "minLength": 1 },
+    "task_id": { "type": "string", "minLength": 1 },
+    "created_at": { "type": "number" },
+    "agent": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "model": { "type": ["string", "null"] },
+        "framework": { "type": ["string", "null"] },
+        "capabilities": { "type": ["object", "null"] },
+        "options": { "type": ["object", "null"] }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "python": { "type": ["string", "null"] },
+        "blender_version": { "type": ["string", "null"] },
+        "gsblender_version": { "type": ["string", "null"] },
+        "renderer": { "type": ["string", "null"] },
+        "cuda": { "type": ["string", "null"] },
+        "gpu": { "type": ["string", "null"] },
+        "random_seed": { "type": ["integer", "null"] }
+      }
+    },
+    "initial_state": {
+      "type": "object",
+      "required": ["asset_id", "asset_hash"],
+      "properties": {
+        "asset_id": { "type": "string" },
+        "asset_hash": { "type": "string" },
+        "blend_file": { "type": ["string", "null"] },
+        "version": { "type": ["integer", "null"] },
+        "scene": { "type": ["object", "null"] },
+        "lighting": { "type": ["object", "null"] },
+        "camera": { "type": ["object", "null"] }
+      }
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["event_id", "step", "type", "timestamp"],
+        "properties": {
+          "event_id": { "type": "string" },
+          "step": { "type": "integer", "minimum": 0 },
+          "type": {
+            "type": "string",
+            "enum": ["observation", "tool_call", "material_edit", "geometry_edit", "transaction", "error", "recovery", "final", "note"]
+          },
+          "timestamp": { "type": "number" },
+          "status": { "type": "string", "enum": ["ok", "failed", "blocked", "skipped"] },
+          "tool": { "type": ["string", "null"] },
+          "arguments": { "type": "object" },
+          "result": { "type": "object" },
+          "camera_pose": { "type": "object" },
+          "lighting": { "type": "object" },
+          "render_settings": { "type": "object" },
+          "artifacts": { "type": "array", "items": { "type": "object" } },
+          "state_version": { "type": ["integer", "null"] },
+          "asset_refs": { "type": "object" },
+          "error": { "type": ["object", "null"] },
+          "selection": { "type": ["array", "null"], "items": { "type": "integer" } },
+          "material_delta": { "type": ["object", "null"] }
+        }
+      }
+    },
+    "final_state": {
+      "type": "object",
+      "required": ["asset_hash"],
+      "properties": {
+        "asset_hash": { "type": "string" },
+        "version": { "type": ["integer", "null"] },
+        "material_state": { "type": ["object", "null"] }
+      }
+    },
+    "result": { "type": ["object", "null"] },
+    "final_output": {},
+    "failure": { "type": ["object", "null"] },
+    "session_stats": { "type": "object" },
+    "deterministic": {
+      "type": "object",
+      "properties": {
+        "seeds": { "type": "object" },
+        "tolerances": { "type": "object" },
+        "mode": { "type": "string" }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } },
+    "task": { "type": "object" },
+    "scoring_task": { "type": "object", "description": "评测用任务定义（含 GT），仅供 Replay/Evaluator 使用" }
+  }
+}

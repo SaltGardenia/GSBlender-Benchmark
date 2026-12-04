@@ -1,0 +1,44 @@
+{
+  "version": "0.1.0",
+  "_comment": "asset_id -> 资产位置。数据集未下载时保留为空；下载后按 metadata 目录结构登记。",
+  "assets": [
+    {
+      "asset_id": "demo_vase",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/demo_vase/asset.npz",
+      "renderer": "numpy",
+      "tags": ["synthetic", "demo", "multi_material", "unseen_objects"],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_demo_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "demo_table",
+      "representation": "2DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/2dgs/demo_table/asset.npz",
+      "renderer": "numpy",
+      "tags": ["synthetic", "demo", "unseen_objects"],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_demo_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "REPLACE_ME_3dgs_object",
+      "representation": "3DGS",
+      "kind": "real_world",
+      "path": "benchmark/datasets/real_world/3dgs/REPLACE_ME/asset.npz",
+      "tags": ["real"],
+      "license": "TBD",
+      "notes": "占位条目：下载真实资产后改写 asset_id/path，或删除本条目"
+    },
+    {
+      "asset_id": "REPLACE_ME_2dgs_object",
+      "representation": "2DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/2dgs/REPLACE_ME/asset.npz",
+      "tags": ["2dgs"],
+      "license": "TBD",
+      "notes": "占位条目：下载 2DGS 资产后改写 asset_id/path，或删除本条目"
+    }
+  ]
+}

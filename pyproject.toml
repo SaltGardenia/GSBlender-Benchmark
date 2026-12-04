@@ -1,0 +1,81 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gsblender-benchmark"
+# 版本号以仓库根目录的 version.txt 为准（由 release-please 维护），
+# 见 scripts/sync_version.py 与 src/gsblender_benchmark/__init__.py。
+dynamic = ["version"]
+description = "Reproducible benchmark suite for multimodal agents operating on 3DGS/2DGS assets"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+keywords = ["3dgs", "2dgs", "gaussian-splatting", "blender", "benchmark", "agent", "evaluation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  # 核心依赖保持最小：评测、报告、回放都能在纯 CPU 环境跑通。
+  "numpy>=1.24",
+  "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# JSON Schema 的完整校验（draft 2020-12）。不装时退化为内置轻量校验器。
+schema = ["jsonschema>=4.18"]
+# 图像指标（SSIM / LPIPS 等）需要 numpy 图像运算；LPIPS 需要 torch。
+imaging = ["numpy>=1.24"]
+lpips = ["torch>=2.0", "lpips>=0.1.4"]
+# GSBlender / Blender 集成（资产导入导出、渲染执行）。
+blender = ["bpy", "mathutils"]
+# 多模态模型 API（Single-step / Multi-step / Closed-loop baseline）。
+vlm = ["requests>=2.31"]
+dev = ["pytest>=7.4", "pytest-timeout>=2.2", "jsonschema>=4.18", "ruff>=0.4"]
+
+[project.scripts]
+gsbench = "gsblender_benchmark.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/SaltGardenia/GSBlender-Benchmark"
+
+[tool.setuptools.dynamic]
+version = { attr = "gsblender_benchmark.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gsblender_benchmark = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-ra"
+markers = [
+  "integration: 需要多个模块协同的集成测试",
+  "e2e: 端到端 Benchmark 运行测试",
+  "slow: 耗时较长的稳定性测试",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+src = ["src", "tests", "scripts", "examples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = [
+  "I001",   # 脚本/示例在 sys.path 注入后再 import，import 顺序由人工维护
+  "E501",   # 长行由格式化工具决定，注释/文档里保留完整句子更重要
+  "B008",   # dataclass / typer 风格默认值
+  "B905",   # zip(strict=) 要求 Python 3.10+ 且会改变行为，这里显式关闭
+  "SIM108", # 三元表达式未必更清晰
+  "SIM102", "SIM103", "SIM105", "SIM117", "SIM201",
+]

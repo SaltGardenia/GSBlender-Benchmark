@@ -1,0 +1,15 @@
+type: closed-loop-vlm
+model: TODO-model-version
+max_rounds: 12
+verify_lighting: verify
+responses:
+  - tool_calls:
+      - tool: describe_asset
+        arguments: {}
+  - tool_calls:
+      - tool: select_by_region_name
+        arguments: {names: [handle]}
+  - tool_calls:
+      - tool: set_material
+        arguments: {use_current_selection: true, roughness: 0.25, metallic: 0.95}
+  - content: {done: true}

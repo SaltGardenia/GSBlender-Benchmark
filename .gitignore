@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Benchmark 运行产物（结果、报告、轨迹、快照）
+/runs/
+/results/
+/reports/
+/traces/
+*.blend1
+
+# 数据集：仓库内只保留占位与清单，实际资产由用户自行下载
+benchmark/datasets/synthetic/*/
+benchmark/datasets/real_world/*/
+benchmark/datasets/annotations/*/
+!benchmark/datasets/**/.gitkeep
+!benchmark/datasets/**/README.md
+!benchmark/datasets/**/*.json
+
+# 大文件
+*.ply
+*.splat
+*.sog
+*.spz
+*.exr
+*.hdr
+*.hdr.jpg
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 开发工具缓存

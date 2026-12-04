@@ -1,0 +1,7 @@
+# 内置确定性渲染器（CPU, numpy）。用于无 GPU 环境与 CI。
+backend: numpy
+settings:
+  resolution: 48
+  exposure: 1.0
+  gamma: 2.2
+  samples: 1

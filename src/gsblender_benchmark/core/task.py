@@ -1,0 +1,443 @@
+"""Benchmark 任务、资产、约束与 GT 的统一数据结构。
+
+设计要点
+--------
+1. **一个资产可以对应多个任务**：任务通过 ``asset_id`` 引用 :mod:`assets` 中的资产记录，
+   而不是各自内联一份资产路径。
+2. **GT 与 Agent 输入物理隔离**：``ground_truth`` 只在 :class:`Task` 内部可达，
+   外部拿到的是 :class:`AgentTaskView`（只有输入与约束），
+   工具层拿到的资产句柄也屏蔽了 ``*_gt`` 数据集（见 :mod:`assets`）。
+3. **难度、权重、版本**：任务带 ``difficulty``/``weight``，Benchmark 带版本号，
+   保证不同数据集版本的分数不会混排。
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+from ..utils import dumps_json
+
+__all__ = [
+    "EvaluationMode",
+    "Representation",
+    "Difficulty",
+    "Category",
+    "TaskInput",
+    "Constraints",
+    "EvaluationSpec",
+    "BenchmarkTask",
+    "AgentTaskView",
+    "LATENT_GT_KEYS",
+    "TASK_ID_RE",
+]
+
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{2,127}$")
+
+#: 这些输入键看起来像 GT 标签，绝不允许出现在 Agent 可见输入里。
+#: 数据泄漏检查在加载任务时强制执行（见 ``core/validation.py``）。
+LATENT_GT_KEYS = frozenset(
+    {
+        "ground_truth",
+        "gt",
+        "groundtruth",
+        "material_gt",
+        "albedo",
+        "metallic",
+        "roughness",
+        "material_label",
+        "object_id",
+        "object_ids",
+        "component_id",
+        "component_ids",
+        "region_id",
+        "region_ids",
+        "visibility_gt",
+        "normal_gt",
+        "depth_gt",
+        "answer",
+        "label",
+        "solution",
+    }
+)
+
+
+class EvaluationMode(str, Enum):
+    """Model Evaluation 与 Agent Evaluation 必须分开计分，不混入同一个排行榜。"""
+
+    MODEL = "model"
+    AGENT = "agent"
+
+
+class Representation(str, Enum):
+    GS3D = "3DGS"
+    GS2D = "2DGS"
+
+
+class Difficulty(str, Enum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class Category(str, Enum):
+    UNDERSTANDING = "understanding"
+    EDITING = "editing"
+    RECONSTRUCTION = "reconstruction"
+    AUTONOMOUS = "autonomous"
+
+    @property
+    def package(self) -> str:
+        return self.value
+
+
+def _coerce_jsonable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(k): _coerce_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_coerce_jsonable(v) for v in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    # Path / np 标量等交给 dumps_json 的 default 处理后再读回
+    import json
+
+    return json.loads(dumps_json(value, indent=None))
+
+
+@dataclass
+class TaskInput:
+    """Agent 可见的输入：自然语言指令、参考图像、相机、光照等。
+
+    这里是唯一会被传给 Agent 的数据来源，因此严禁放入任何 GT 字段。
+    """
+
+    instruction: str
+    images: list[str] = field(default_factory=list)
+    camera: dict[str, Any] = field(default_factory=dict)
+    lighting: dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"instruction": self.instruction}
+        if self.images:
+            out["images"] = list(self.images)
+        if self.camera:
+            out["camera"] = copy.deepcopy(self.camera)
+        if self.lighting:
+            out["lighting"] = copy.deepcopy(self.lighting)
+        out.update(copy.deepcopy(self.extra))
+        return _coerce_jsonable(out)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TaskInput:
+        data = dict(data or {})
+        unknown = dict(data)
+        instruction = unknown.pop("instruction", "")
+        images = unknown.pop("images", []) or []
+        camera = unknown.pop("camera", {}) or {}
+        lighting = unknown.pop("lighting", {}) or {}
+        return cls(
+            instruction=instruction,
+            images=list(images),
+            camera=dict(camera),
+            lighting=dict(lighting),
+            extra=unknown,
+        )
+
+
+@dataclass
+class Constraints:
+    """允许的操作与限制条件，同时被 Agent（作为允许清单）和 Evaluator（作为判定依据）使用。
+
+    * ``allowed_tools``：Agent 可以调用的工具名；``None`` 表示不限制。
+    * ``forbidden_tools``：显式禁止的工具。
+    * ``non_target_regions``：不得修改的 GT 区域 ID（Evaluator 用来算 UMR）。
+    * ``read_only``：只读任务（Understanding 类），任何写操作都应被工具层拒绝。
+    * ``max_tool_calls``/``time_limit_s``/``max_cost``：预算限制。
+    * ``tolerances``：数值容差，如 ``{"material": 1e-3}``，用于判定「发生了什么变化」。
+    """
+
+    allowed_tools: list[str] | None = None
+    forbidden_tools: list[str] = field(default_factory=list)
+    non_target_regions: list[str] = field(default_factory=list)
+    target_regions: list[str] = field(default_factory=list)
+    read_only: bool = False
+    max_tool_calls: int | None = None
+    time_limit_s: float | None = None
+    max_cost: float | None = None
+    numeric_tolerance: float = 1e-6
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def tool_allowed(self, tool: str) -> bool:
+        if tool in self.forbidden_tools:
+            return False
+        if self.allowed_tools is None:
+            return True
+        return tool in self.allowed_tools
+
+    def to_dict(self) -> dict[str, Any]:
+        out = {
+            "allowed_tools": None if self.allowed_tools is None else list(self.allowed_tools),
+            "forbidden_tools": list(self.forbidden_tools),
+            "non_target_regions": list(self.non_target_regions),
+            "target_regions": list(self.target_regions),
+            "read_only": self.read_only,
+            "max_tool_calls": self.max_tool_calls,
+            "time_limit_s": self.time_limit_s,
+            "max_cost": self.max_cost,
+            "numeric_tolerance": self.numeric_tolerance,
+        }
+        out.update(copy.deepcopy(self.extra))
+        return out
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> Constraints:
+        data = dict(data or {})
+        known = {
+            "allowed_tools",
+            "forbidden_tools",
+            "non_target_regions",
+            "target_regions",
+            "read_only",
+            "max_tool_calls",
+            "time_limit_s",
+            "max_cost",
+            "numeric_tolerance",
+        }
+        extra = {k: v for k, v in data.items() if k not in known}
+        return cls(
+            allowed_tools=data.get("allowed_tools"),
+            forbidden_tools=list(data.get("forbidden_tools") or []),
+            non_target_regions=list(data.get("non_target_regions") or []),
+            target_regions=list(data.get("target_regions") or []),
+            read_only=bool(data.get("read_only", False)),
+            max_tool_calls=data.get("max_tool_calls"),
+            time_limit_s=data.get("time_limit_s"),
+            max_cost=data.get("max_cost"),
+            numeric_tolerance=float(data.get("numeric_tolerance", 1e-6)),
+            extra=extra,
+        )
+
+
+@dataclass
+class EvaluationSpec:
+    """评测配置：由 Evaluator 消费，定义主指标与通过阈值。
+
+    * ``evaluator``：评测器类型名，如 ``gaussian_selection``、``material_reconstruction``。
+    * ``primary_metric``：主指标名，用于 Task Completion Rate 与综合评分。
+    * ``metric_weights``：多指标聚合时的权重（用于类别分数）。
+    * ``pass_threshold``：主指标超过该值即视为任务完成。
+    * ``options``：评测器特有参数（容差、图像指标、LPIPS 网络等）。
+    """
+
+    evaluator: str
+    primary_metric: str = "score"
+    metric_weights: dict[str, float] = field(default_factory=dict)
+    pass_threshold: float = 0.5
+    options: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "evaluator": self.evaluator,
+            "primary_metric": self.primary_metric,
+            "metric_weights": dict(self.metric_weights),
+            "pass_threshold": self.pass_threshold,
+            "options": copy.deepcopy(self.options),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> EvaluationSpec:
+        return cls(
+            evaluator=data["evaluator"],
+            primary_metric=data.get("primary_metric", "score"),
+            metric_weights={k: float(v) for k, v in (data.get("metric_weights") or {}).items()},
+            pass_threshold=float(data.get("pass_threshold", 0.5)),
+            options=dict(data.get("options") or {}),
+        )
+
+
+@dataclass
+class BenchmarkTask:
+    """单个 Benchmark 任务。
+
+    字段与开发清单 §1.2 的 ``BenchmarkTask`` 表一一对应，额外增加了
+    ``difficulty``/``weight``/``version``/``tags`` 等索引与计分所需属性。
+    """
+
+    task_id: str
+    category: Category
+    asset_id: str
+    representation: Representation
+    input: TaskInput
+    evaluation: EvaluationSpec
+    ground_truth: dict[str, Any] = field(default_factory=dict)
+    constraints: Constraints = field(default_factory=Constraints)
+    expected_output: dict[str, Any] = field(default_factory=dict)
+    seed: int = 0
+    difficulty: Difficulty = Difficulty.EASY
+    weight: float = 1.0
+    version: str = "1.0.0"
+    evaluation_mode: EvaluationMode = EvaluationMode.AGENT
+    tags: list[str] = field(default_factory=list)
+    source_path: str | None = None
+    #: YAML/JSON 中的扩展字段（原样保留，便于第三方扩展任务格式）
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    # ---- 派生属性 -------------------------------------------------------
+    @property
+    def has_ground_truth(self) -> bool:
+        return bool(self.ground_truth)
+
+    @property
+    def gt_keys(self) -> list[str]:
+        return sorted(self.ground_truth)
+
+    @property
+    def fingerprint(self) -> str:
+        """任务内容指纹：用于断点续跑判断任务是否被改过。"""
+        payload = self.to_dict(include_ground_truth=True)
+        payload.pop("source_path", None)
+        return hashlib.sha256(dumps_json(payload, indent=None).encode("utf-8")).hexdigest()
+
+    def agent_view(self) -> AgentTaskView:
+        """返回剥离了 GT 的只读视图，这是唯一可以交给 Agent 的形态。"""
+        return AgentTaskView(
+            task_id=self.task_id,
+            category=self.category.value,
+            asset_id=self.asset_id,
+            representation=self.representation.value,
+            instruction=self.input.instruction,
+            observation=self.input.to_dict(),
+            constraints=self.constraints.to_dict(),
+            expected_output=self.expected_output,
+            seed=self.seed,
+            difficulty=self.difficulty.value,
+            evaluation_mode=self.evaluation_mode.value,
+        )
+
+    def non_target_view(self) -> dict[str, Any]:
+        """可以在评测报告里公开的「非目标」信息（不含数值 GT）。"""
+        return {
+            "non_target_regions": list(self.constraints.non_target_regions),
+            "target_regions": list(self.constraints.target_regions),
+        }
+
+    # ---- 序列化 ---------------------------------------------------------
+    def to_dict(self, include_ground_truth: bool = False) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "task_id": self.task_id,
+            "category": self.category.value,
+            "asset_id": self.asset_id,
+            "representation": self.representation.value,
+            "difficulty": self.difficulty.value,
+            "weight": self.weight,
+            "version": self.version,
+            "evaluation_mode": self.evaluation_mode.value,
+            "seed": self.seed,
+            "tags": list(self.tags),
+            "input": self.input.to_dict(),
+            "constraints": self.constraints.to_dict(),
+            "expected_output": copy.deepcopy(self.expected_output),
+            "evaluation": self.evaluation.to_dict(),
+        }
+        if include_ground_truth:
+            out["ground_truth"] = copy.deepcopy(self.ground_truth)
+        for key, value in self.extra.items():
+            out.setdefault(key, copy.deepcopy(value))
+        return out
+
+    @classmethod
+    def from_dict(
+        cls,
+        data: dict[str, Any],
+        *,
+        source_path: str | None = None,
+        defaults: dict[str, Any] | None = None,
+    ) -> BenchmarkTask:
+        defaults = defaults or {}
+        merged = dict(defaults)
+        merged.update(data)
+        known = {
+            "task_id", "category", "asset_id", "representation", "input", "evaluation", "ground_truth",
+            "constraints", "expected_output", "seed", "difficulty", "weight", "version", "evaluation_mode",
+            "tags", "$schema",
+        }
+        return cls(
+            task_id=str(merged["task_id"]),
+            category=Category(merged["category"]),
+            asset_id=str(merged["asset_id"]),
+            representation=Representation(merged.get("representation", "3DGS")),
+            input=TaskInput.from_dict(merged.get("input") or {}),
+            evaluation=EvaluationSpec.from_dict(merged["evaluation"]),
+            ground_truth=dict(merged.get("ground_truth") or {}),
+            constraints=Constraints.from_dict(merged.get("constraints")),
+            expected_output=dict(merged.get("expected_output") or {}),
+            seed=int(merged.get("seed", defaults.get("seed", 0))),
+            difficulty=Difficulty(str(merged.get("difficulty", "easy")).lower()),
+            weight=float(merged.get("weight", 1.0)),
+            version=str(merged.get("version", "1.0.0")),
+            evaluation_mode=EvaluationMode(str(merged.get("evaluation_mode", "agent")).lower()),
+            tags=list(merged.get("tags") or []),
+            source_path=source_path,
+            extra={k: v for k, v in merged.items() if k not in known},
+        )
+
+    def __post_init__(self) -> None:
+        if isinstance(self.category, str):
+            self.category = Category(self.category)
+        if isinstance(self.representation, str):
+            self.representation = Representation(self.representation)
+        if isinstance(self.difficulty, str):
+            self.difficulty = Difficulty(self.difficulty.lower())
+        if isinstance(self.evaluation_mode, str):
+            self.evaluation_mode = EvaluationMode(self.evaluation_mode.lower())
+        if self.weight < 0:
+            raise ValueError(f"task {self.task_id}: weight must be >= 0")
+
+
+@dataclass(frozen=True)
+class AgentTaskView:
+    """Agent 能看到的全部信息（不可变）。
+
+    注意这里刻意没有 ``ground_truth``：即使 Agent 有文件系统访问权限，
+    只要它只拿到这个对象，也无法直接读到材料标签或目标区域。
+    """
+
+    task_id: str
+    category: str
+    asset_id: str
+    representation: str
+    instruction: str
+    observation: dict[str, Any]
+    constraints: dict[str, Any]
+    expected_output: dict[str, Any]
+    seed: int
+    difficulty: str
+    evaluation_mode: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "category": self.category,
+            "asset_id": self.asset_id,
+            "representation": self.representation,
+            "instruction": self.instruction,
+            "observation": copy.deepcopy(self.observation),
+            "constraints": copy.deepcopy(self.constraints),
+            "expected_output": copy.deepcopy(self.expected_output),
+            "seed": self.seed,
+            "difficulty": self.difficulty,
+            "evaluation_mode": self.evaluation_mode,
+        }
+
+
+def iter_unique(values: Iterable[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for value in values:
+        seen.setdefault(value, None)
+    return list(seen)
