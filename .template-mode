@@ -1,0 +1,27 @@
+# 模板仓库标记
+
+本文件存在时，本仓库处于「模板模式」：
+
+- `version.txt` 与 `.release-please-manifest.json` 长期固定在 `0.0.0`
+- `release-please` 不产生版本 PR、不打 tag、不建 Release
+- `promote` 不把 `dev` 提升到 `main`
+- `pr-labels` 照常工作（给 PR 打 `type:` 标签）
+
+目的是让「Use this template」新建的仓库拿到一个干净的 0.0.0 起点，
+不会因为模板仓库自身发布过版本而导致 `Invalid previous_tag parameter`。
+
+## 在新建的仓库里启用发版
+
+删掉本文件并提交到 `dev` 即可：
+
+```sh
+git rm .template-mode
+git commit -m "chore: leave template mode"
+```
+
+之后 `version.txt` / manifest 保持在 0.0.0，首个版本由 `initial-version`
+（见 `release-please-config.json`，默认 0.1.0）决定。
+
+## 在模板仓库自身手动验证提升
+
+`promote.yml` 的 `workflow_dispatch` 会忽略本标记，便于手动演练。

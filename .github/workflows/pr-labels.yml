@@ -1,0 +1,119 @@
+name: pr-labels
+
+# 两件事：
+#   1. 校验 PR 标题符合 Conventional Commits（feat / fix / chore ...）；
+#   2. 按标题类型给 PR 打 `type: <type>` 标签，并把过期的同类标签摘掉。
+#
+# 用 pull_request 而不是 pull_request_target。原本为让 fork PR 也能打标签而选了
+# target，但该事件在本仓库上无法启动：GitHub 对每次 target 运行都直接返回
+# startup_failure（0 job、无日志），连只含 `echo` 的最小 workflow 也一样，而同样
+# 仓库上的 push / pull_request 均正常。实测确认后改为 pull_request。
+#
+# 代价：来自 fork 的 PR 只拿到只读 token，打标签会失败。同仓库分支的 PR 不受影响。
+# 若将来需要支持 fork PR，改用 pull_request_target 前必须先确认它有权限。
+#
+# 仍然不 checkout、不执行 PR 里的任何代码：标题只从事件 payload 读，
+# 作为普通字符串交给脚本处理，绝不拼进 ${{ }} 表达式当代码执行。
+#
+# 只在 base 为 dev 时运行：dev 是唯一需要靠 PR 标题推导版本号的分支。
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+    branches: [dev]
+
+permissions:
+  contents: read
+  issues: write          # 创建 repo 级标签、给 PR 增删标签
+  pull-requests: write
+
+jobs:
+  title-type-label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lint PR title (conventional commits)
+        uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # 这份白名单同时是 release-please 认可的类型集合。改动时两边保持一致。
+          types: |
+            feat
+            fix
+            perf
+            docs
+            chore
+            build
+            ci
+            refactor
+            style
+            test
+            revert
+          requireScope: false
+
+      # 标题被编辑（edited）时这里会重新跑一遍，把旧的 `type: xxx` 换成新的。
+      - name: Apply type label
+        uses: actions/github-script@v9
+        with:
+          # 显式钉死 GITHUB_TOKEN，避免将来谁加了 secrets: inherit 就让脚本拿到更大的 token。
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const TYPES = {
+              feat:     { color: '0E8A16', description: 'A new feature' },
+              fix:      { color: 'D73A4A', description: 'A bug fix' },
+              perf:     { color: '5319E7', description: 'A performance improvement' },
+              docs:     { color: '0075CA', description: 'Documentation only changes' },
+              chore:    { color: 'FEF2C0', description: 'Maintenance / chores' },
+              build:    { color: 'C2E0C6', description: 'Build system or dependencies' },
+              ci:       { color: 'BFDADC', description: 'CI configuration changes' },
+              refactor: { color: 'FBCA04', description: 'Code refactoring' },
+              style:    { color: 'CCCCCC', description: 'Formatting / style only' },
+              test:     { color: 'D4C5F9', description: 'Adding or fixing tests' },
+              revert:   { color: 'E99695', description: 'Reverts a previous commit' },
+            };
+
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const number = pr.number;
+
+            // 标题在这里是外部输入，按不可信数据处理：只从字面量开头解析，
+            // \w+ 排除了引号、分号等字符，且拿到的 type 必须是 TYPES 的自有键
+            // （hasOwnProperty 挡掉 __proto__ / constructor 这类原型污染）。
+            const title = typeof pr.title === 'string' ? pr.title : '';
+            const match = title.match(/^(\w+)(?:\([^)]*\))?!?:/);
+            const type = match ? match[1].toLowerCase() : '';
+
+            if (!Object.prototype.hasOwnProperty.call(TYPES, type)) {
+              core.warning(`Title "${title}" has no recognised conventional type; no label applied.`);
+              return;
+            }
+
+            const desired = `type: ${type}`;
+
+            // 标签按需创建，省掉手工预建 11 个标签。
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: desired });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.issues.createLabel({
+                owner,
+                repo,
+                name: desired,
+                color: TYPES[type].color,
+                description: TYPES[type].description,
+              });
+            }
+
+            const current = (pr.labels || []).map((label) => label.name);
+            const managed = new Set(Object.keys(TYPES).map((name) => `type: ${name}`));
+
+            for (const name of current) {
+              if (managed.has(name) && name !== desired) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name });
+              }
+            }
+
+            if (!current.includes(desired)) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [desired] });
+            }
+
+            core.info(`#${number} -> "${desired}"`);

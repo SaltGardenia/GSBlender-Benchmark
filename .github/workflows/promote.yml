@@ -1,0 +1,190 @@
+name: promote
+
+# dev -> main 的落地。
+#
+# 触发点是「版本 PR 被合并之后」：release-please 把新版本号写进 version.txt 的那个
+# 提交推到 dev 时，本 workflow 开一个 dev -> main 的 PR 并开启 auto-merge。于是
+# dev 上累积的全部改动随版本号一起进入 main，人只手动合并了版本 PR 这一次。
+#
+# 判定「这是版本提交」用内容而不是提交标题：比较 version.txt 在本次 push 的
+# before..after 之间是否变化。这样即使改了 pull-request-title-pattern 也不会漏触发。
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: promote-dev-to-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out dev with full history
+        uses: actions/checkout@v7
+        with:
+          # 需要 main 的历史与 tag，所以不要浅克隆。
+          fetch-depth: 0
+
+      # 模板模式：.template-mode 存在时本仓库只维护流程本身，不发版、不提升。
+      # 与 release-please.yml 的 guard-template-mode 保持一致。
+      # workflow_dispatch 视为显式要求，跳过此检查以便手动验证。
+      - name: Skip in template mode
+        id: mode
+        run: |
+          set -euo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手动触发，忽略模板模式。"
+            exit 0
+          fi
+          if [ -f .template-mode ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::本仓库处于模板模式（.template-mode 存在），跳过提升。"
+          fi
+
+      - name: Detect release commit
+        if: steps.mode.outputs.skip != 'true'
+        id: detect
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "手动触发：跳过检测，直接进入提升流程。"
+            exit 0
+          fi
+
+          # 分支刚创建时 before 是全零 SHA，不可能是版本提交。
+          if ! printf '%s' "$BEFORE" | grep -qE '^[0-9a-f]{40}$' || \
+             printf '%s' "$BEFORE" | grep -qE '^0+$'; then
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "push 事件没有有效的 before 提交，跳过。"
+            exit 0
+          fi
+
+          if git diff --quiet "$BEFORE" "$AFTER" -- version.txt; then
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "version.txt 未变化，普通提交，跳过。"
+          else
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "version.txt 已变为 $(cat version.txt)，判定为版本提交。"
+          fi
+
+      - name: Open promotion pull request
+        if: steps.mode.outputs.skip != 'true' && steps.detect.outputs.is_release == 'true'
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git fetch origin main dev --tags
+
+          # dev 没有领先 main 的内容时不必开 PR。
+          if git diff --quiet origin/main origin/dev; then
+            echo "dev 与 main 内容一致，无需提升。"
+            echo "needs_pr=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # main 上有 dev 没有的内容（比如有人直接 hotfix 到 main）：这时把 dev
+          # 合进 main 会把这些改动撤掉，属于静默回退，必须人工处理。
+          #
+          # 判定方式是一次试合并（merge-tree，不落地、不改工作区）：如果「main 并入
+          # dev」得到的树和 dev 现在的树完全一样，说明 main 上没有任何 dev 缺失的
+          # 内容。这比 ancestry 判断和三点 diff 都可靠：
+          #   * is-ancestor：提升本身产生的 merge commit 会让 main 不再是 dev 的
+          #     祖先，第二次提升就误拦；
+          #   * dev...main：squash 提升之后共同祖先已经包含全部内容，diff 却不为空，
+          #     同样误报。
+          merged_tree="$(git merge-tree --write-tree --no-messages origin/main origin/dev)" || {
+            echo "::error::main 与 dev 合并时会冲突，无法自动提升。"
+            echo "请在本地把 main 合进 dev、解决冲突并推送后重跑。"
+            exit 1
+          }
+          if [ "$merged_tree" != "$(git rev-parse origin/dev^{tree})" ]; then
+            echo "::error::main 上存在 dev 没有的内容，直接合入会把这些改动撤掉。"
+            echo "main 独有提交："
+            git log --no-merges --pretty=format:'  %h %s' origin/dev..origin/main
+            echo
+            echo "处理方式：把这些改动 cherry-pick 回 dev（或把 main 合并进 dev）后重跑。"
+            exit 1
+          fi
+
+          version="$(cat version.txt)"
+
+          # 本次提升包含的 PR，从 squash 提交标题末尾的 (#123) 提取。
+          # 排除 release-please 自己的版本提交（chore(dev): release X.Y.Z），
+          # 否则每次提升都会把自己的版本 PR 也列进「包含的 PR」。
+          included="$(git log --no-merges --pretty=format:'%s' origin/main..origin/dev \
+            | grep -viE '^chore(\([^)]*\))?: release ' \
+            | grep -oE '\(#[0-9]+\)$' | tr -d '(#)' | sort -un || true)"
+
+          {
+            echo "本次把 \`dev\` 的全部内容提升到 \`main\`，版本 \`${version}\`。"
+            echo
+            echo "由 \`promote\` workflow 在版本 PR 合并后自动创建，并已开启 auto-merge。"
+            echo
+            if [ -n "$included" ]; then
+              echo "### 包含的 PR"
+              echo
+              for n in $included; do echo "- #$n"; done
+            fi
+          } > /tmp/pr-body.md
+
+          # 复用已存在的提升 PR，避免重跑时反复开关。
+          number="$(gh pr list --base main --head dev --state open --json number --jq '.[0].number // empty')"
+
+          if [ -z "$number" ]; then
+            gh pr create \
+              --base main \
+              --head dev \
+              --title "chore: promote dev to main (${version})" \
+              --body-file /tmp/pr-body.md
+            number="$(gh pr list --base main --head dev --state open --json number --jq '.[0].number')"
+            echo "created #$number"
+          else
+            echo "reusing #$number"
+          fi
+
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "needs_pr=true" >> "$GITHUB_OUTPUT"
+
+      - name: Merge promotion pull request
+        if: steps.mode.outputs.skip != 'true' && steps.pr.outputs.needs_pr == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+
+          # 必须用 merge commit，不能退回 squash。原因不是偏好，而是正确性：
+          # squash 会让 main 与 dev 的历史彻底分叉，下一轮再合 dev 时两边的
+          # version.txt 各自演进而没有共同祖先可对齐，合并直接冲突，流程卡死。
+          # merge commit 则让 dev 的提交与 tag 始终是 main 的祖先，可以无限循环。
+          if gh pr merge "$NUMBER" --auto --merge; then
+            echo "::notice::已为 #$NUMBER 开启 auto-merge（merge commit），检查通过后自动进入 main。"
+            exit 0
+          fi
+
+          # auto-merge 未开启时直接合并，避免流程静默停在这里。
+          if gh pr merge "$NUMBER" --merge; then
+            echo "::notice::已用 merge commit 合并 #$NUMBER。"
+            exit 0
+          fi
+
+          echo "::error::无法合并 #$NUMBER。请检查："
+          echo "::error::  - main 的规则是否允许 merge commit（必须允许，squash/rebase 会破坏下一轮）；"
+          echo "::error::  - Settings -> General 是否勾选 Allow auto-merge；"
+          echo "::error::  - main 是否要求 review 或状态检查；若要求状态检查，GITHUB_TOKEN"
+          echo "::error::    创建的 PR 不会再触发 CI，必须配置 RELEASE_PLEASE_TOKEN。"
+          exit 1

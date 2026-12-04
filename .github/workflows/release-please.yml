@@ -1,0 +1,185 @@
+name: release-please
+
+# dev 是集成分支：功能 PR 合入 dev，release-please 在 dev 上累计一个版本 PR（draft），
+# 你手动合并它才产生 tag 与 GitHub Release。
+#
+# target-branch 必须是 dev：release-please 把版本 PR 的 base 直接写死成它运行的那条
+# 分支（release-please 源码 manifest.ts 里 baseBranchName = this.targetBranch），
+# 所以版本 PR 的 base 是 dev，而不是 main。dev -> main 的落地由 promote.yml 负责。
+on:
+  push:
+    branches: [dev]
+
+# 版本 PR 的维护必须串行：两次并发运行会各自算出版本并互相 force-push。
+concurrency:
+  group: release-please-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write        # 给版本 PR 打 autorelease: pending 标签走的是 issues API
+  pull-requests: write
+
+jobs:
+  # 模板模式：本仓库是「模板仓库」，version.txt 与 manifest 长期固定在 0.0.0，
+  # 供别人用 "Use this template" 建新仓库时拿到一个干净的起点。
+  #
+  # 一旦这里真的发过版（例如 v0.1.2），manifest 就必须跟着走，否则 release-please
+  # 会拿 0.0.0 去比对已有 tag，全部对不上 → 视为从未发布 → 重新从 initial-version
+  # 开始 → 与已存在的 tag 冲突、打 tag 失败。所以要"固定 0.0.0"就必须同时停止发版，
+  # 而停止发版的开关放在 .template-mode 文件里：存在即模板仓库，不存在即普通仓库。
+  #
+  # 从模板新建的仓库默认也带着这个文件，需要发版时删掉它即可（见 README §2.3）。
+  guard-template-mode:
+    runs-on: ubuntu-latest
+    outputs:
+      is_template: ${{ steps.mode.outputs.is_template }}
+    steps:
+      - name: Check out dev
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Detect template mode
+        id: mode
+        run: |
+          set -euo pipefail
+          if [ -f .template-mode ]; then
+            echo "is_template=true" >> "$GITHUB_OUTPUT"
+            echo "检测到 .template-mode：本仓库处于模板模式，不发版。"
+            echo "要点：$(head -1 .template-mode)"
+          else
+            echo "is_template=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # 为什么要有这个 job：changelog-type=github 时 release-please 把正文交给 GitHub
+  # 的 generate-notes API，自己完全不看提交类型（源码 changelog-notes/github.ts 里
+  # buildNotes 直接转发，忽略 changelog-sections）。结果是只要 dev 上有任何提交，
+  # 哪怕全是 docs/chore，也会开出「只有 Maintenance 段」的版本 PR。
+  # 这一步在跑 release-please 之前判定「有没有值得发版的内容」，没有就整体跳过。
+  #
+  # 计入口径与 SemVer 一致：feat -> minor，fix -> patch，! / BREAKING CHANGE -> major。
+  # 其余类型（docs/chore/ci/test/build/style/refactor）只进 release notes，不单独发版。
+  check-release-trigger:
+    needs: guard-template-mode
+    if: needs.guard-template-mode.outputs.is_template != 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+    steps:
+      - name: Check out dev with history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect release-worthy commits
+        id: check
+        run: |
+          set -euo pipefail
+
+          # release-please 在这里承担两项职责，缺一不可：
+          #   (a) 开/更新版本 PR —— 需要 dev 上有 feat/fix/perf 之类的新提交；
+          #   (b) 把刚合并的版本 PR 兑现成 tag + GitHub Release —— 此时 dev 上
+          #       没有任何新提交，只有一个刚写入的 version.txt。
+          # 只判 (a) 会把 (b) 一起挡掉：版本 PR 合并后区间为空、跳过 release-please，
+          # tag 永远打不出来。所以两件事任一成立都要放行。
+
+          # ---- (b) 版本 PR 刚合并：本次 push 改动了 version.txt ----
+          before="${{ github.event.before }}"
+          after="${{ github.sha }}"
+          if printf '%s' "$before" | grep -qE '^[0-9a-f]{40}$' \
+             && ! printf '%s' "$before" | grep -qE '^0+$'; then
+            if ! git diff --quiet "$before" "$after" -- version.txt; then
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "version.txt 在本次 push 中变为 $(cat version.txt)：有版本 PR 刚合并，需要打 tag。"
+              exit 0
+            fi
+          fi
+
+          # ---- (a) 有没有值得开新版本 PR 的提交 ----
+          #
+          # 起点：本分支上最近一次「版本提交」。
+          #
+          # 两个限制缺一不可：
+          #   * --no-merges：合并版本 PR 时若用的是 merge commit，其标题是
+          #     "Merge pull request #N from ..."，正文里虽然含 "release X.Y.Z"，
+          #     git log --grep 仍会命中它，于是把它当成发布点、区间变成空、
+          #     误判为无需发版。
+          #   * 精确前缀 ^chore([scope]): release：避免被 "chore: release notes"、
+          #     "fix: release the lock" 这类无关提交误匹配。
+          # 只看 HEAD 的祖先链（不加 --all），promote 在 main 上的副本不算独立发布点。
+          last_sha="$(git log --no-merges --format=%H \
+            --grep='^chore(\([^)]*\))\?: release [0-9]' -1 HEAD || true)"
+          if [ -n "$last_sha" ]; then
+            range="${last_sha}..HEAD"
+            echo "起点：上次版本提交 $last_sha（$(git log -1 --format=%s "$last_sha")）"
+          else
+            range="HEAD"
+            echo "本分支还没有版本提交，本次按首次发布处理。"
+          fi
+
+          # --no-merges：只看真实的功能提交。合并提交由 PR 流程产生，
+          # 其标题不是 conventional commit，计进来只会干扰判定。
+          commits="$(git log --no-merges --pretty=format:'%s' $range || true)"
+          count="$(printf '%s\n' "$commits" | grep -c . || true)"
+          echo "自 $range 起共 $count 个提交"
+
+          # 版本提交自身（squash 后标题为 chore(dev): release X.Y.Z）不计入，
+          # 否则每次发版都会被自己再触发一次。
+          commits="$(printf '%s\n' "$commits" \
+            | grep -vE '^chore(\([^)]*\))?: release [0-9]' || true)"
+
+          # feat/fix/perf 记 ${type}/${type}(scope)/${type}!/${type}(scope)!。
+          # perf 单独发版是约定俗成的做法（release-please 默认也算 patch）。
+          if printf '%s\n' "$commits" \
+             | grep -qE '^(feat|fix|perf)(\([^)]*\))?!:'; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "发现 breaking change（类型后带 !），需要发版。"
+          elif printf '%s\n' "$commits" \
+             | grep -qE '^(feat|fix|perf)(\([^)]*\))?:'; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "发现 feat/fix/perf 提交，需要发版。"
+          elif printf '%s\n' "$commits" | grep -qE 'BREAKING[ -]CHANGE:'; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "发现 BREAKING CHANGE footer，需要发版。"
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "只有 docs/chore/ci 等非发版类型，跳过 release-please。"
+          fi
+
+  release-please:
+    needs: [guard-template-mode, check-release-trigger]
+    if: needs.guard-template-mode.outputs.is_template != 'true' && needs.check-release-trigger.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          # 用 GITHUB_TOKEN 创建的 PR 不会触发其他 workflow（GitHub 的递归保护），
+          # 所以版本 PR 上跑不了 CI。配一个 PAT 或 GitHub App token 作为
+          # RELEASE_PLEASE_TOKEN 可绕开；不配也能跑，只是版本 PR 没有状态检查。
+          #
+          # 若 main 配置了 required status checks，则必须配这个 token：
+          # 否则 promote.yml 开的 PR 永远等不到检查，auto-merge 会一直挂着。
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: dev
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Report
+        env:
+          PRS_CREATED: ${{ steps.release.outputs.prs_created }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$PRS_CREATED" = "true" ]; then
+            echo "::notice::版本 PR 已开/已更新（base=dev，draft）。合并它即产生 tag。"
+          fi
+          if [ "$RELEASE_CREATED" = "true" ]; then
+            echo "::notice::已发布 $TAG_NAME，promote workflow 会把 dev 提升到 main。"
+          fi
+          if [ "$PRS_CREATED" != "true" ] && [ "$RELEASE_CREATED" != "true" ]; then
+            echo "::notice::release-please 本次没有产生新内容。"
+          fi
