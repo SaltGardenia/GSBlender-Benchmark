@@ -19,7 +19,15 @@ from pathlib import Path
 
 SOURCE_DIRS = ("src", "tests", "scripts", "examples")
 IGNORED_SUFFIXES = (".pyc", ".pyo")
-IGNORED_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".egg-info"}
+IGNORED_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
+#: 目录名后缀（``pip install -e`` 的 ``*.egg-info`` 是构建产物，不属于源码）。
+IGNORED_DIR_SUFFIXES = (".egg-info",)
+
+
+def _is_ignored(path: Path) -> bool:
+    if path.suffix in IGNORED_SUFFIXES:
+        return True
+    return any(part in IGNORED_DIRS or part.endswith(IGNORED_DIR_SUFFIXES) for part in path.parts)
 
 
 def tracked_files(root: Path) -> set[str]:
@@ -39,9 +47,7 @@ def untracked_sources(root: Path) -> list[str]:
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file():
-                continue
-            if path.suffix in IGNORED_SUFFIXES or IGNORED_DIRS & set(path.parts):
+            if not path.is_file() or _is_ignored(path):
                 continue
             rel = path.relative_to(root).as_posix()
             if rel not in tracked:
