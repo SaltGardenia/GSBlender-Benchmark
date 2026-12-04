@@ -72,6 +72,7 @@ src = ["src", "tests", "scripts", "examples"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = [
+  "I001",   # 脚本/示例在 sys.path 注入后再 import，import 顺序由人工维护
   "E501",   # 长行由格式化工具决定，注释/文档里保留完整句子更重要
   "B008",   # dataclass / typer 风格默认值
   "B905",   # zip(strict=) 要求 Python 3.10+ 且会改变行为，这里显式关闭
