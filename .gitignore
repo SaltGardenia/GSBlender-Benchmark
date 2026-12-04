@@ -14,10 +14,10 @@ venv/
 htmlcov/
 
 # Benchmark 运行产物（结果、报告、轨迹、快照）
-runs/
-results/
-reports/
-traces/
+/runs/
+/results/
+/reports/
+/traces/
 *.blend1
 
 # 数据集：仓库内只保留占位与清单，实际资产由用户自行下载
