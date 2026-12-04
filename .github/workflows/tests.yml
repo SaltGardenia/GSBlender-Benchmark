@@ -41,6 +41,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
+      # 校验源码目录都进了 git：.gitignore 里的 `reports/`、`runs/` 一类规则曾误伤
+      # src/gsblender_benchmark/reports，导致包没入库、本地检查也看不到。
+      # 用 git ls-files 对比磁盘，缺文件就失败。
+      - name: Source tree matches git index
+        run: python scripts/check_tracked_sources.py
+
       - name: Lint (ruff)
         run: python -m ruff check src tests scripts examples
 
