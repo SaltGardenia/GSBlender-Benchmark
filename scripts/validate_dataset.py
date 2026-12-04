@@ -14,10 +14,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gsblender_benchmark.cli import main  # noqa: E402
+from gsblender_benchmark.cli import main, make_console_utf8  # noqa: E402
 
 
 def run(argv: list[str] | None = None) -> int:
+    make_console_utf8()
     args = sys.argv[1:] if argv is None else argv
     return main(["validate", *args])
 

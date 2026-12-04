@@ -24,6 +24,7 @@ from gsblender_benchmark.core.task import BenchmarkTask  # noqa: E402
 from gsblender_benchmark.replay.replay_engine import ReplayEngine  # noqa: E402
 from gsblender_benchmark.replay.trace_schema import ReplayTrace  # noqa: E402
 from gsblender_benchmark.reports.generator import ReportGenerator  # noqa: E402
+from gsblender_benchmark.cli import make_console_utf8  # noqa: E402
 from gsblender_benchmark.utils import load_json  # noqa: E402
 
 
@@ -42,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-dir", default=str(ROOT / "reports_demo"))
     parser.add_argument("--skip-replay", action="store_true")
     args = parser.parse_args(argv)
+    make_console_utf8()
     ensure_demo_data(ROOT)
 
     results = {}

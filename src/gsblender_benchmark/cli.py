@@ -80,7 +80,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def make_console_utf8() -> None:
+    """把 stdout/stderr 切到 UTF-8，避免 Windows 默认 cp1252/GBK 控制台在输出中文时崩溃。
+
+    报告与排行榜里含中文说明，``print`` 到 chcp 936/1252 的终端会抛
+    ``UnicodeEncodeError``。``errors="replace"`` 保证即使终端不支持 UTF-8 也不会中断。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if encoding in ("utf8", "utf_8"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):  # pragma: no cover - 非标准流
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    make_console_utf8()
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "version", False):

@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,16 @@ __all__ = [
 def get_logger(name: str = "gsbench") -> logging.Logger:
     logger = logging.getLogger(name)
     if not logger.handlers:
-        handler = logging.StreamHandler()
+        # Windows 控制台默认是 GBK/cp1252，日志里有中文和“。”会在写入时抛
+        # UnicodeEncodeError；这里显式用 UTF-8 包装 stdout，并对无法编码的字符做替换。
+        stream = sys.stdout
+        encoding = (getattr(stream, "encoding", None) or "").lower()
+        if encoding and encoding.replace("-", "") not in ("utf8", "utf_8"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+            except (AttributeError, ValueError):  # pragma: no cover - 非常旧的 stream
+                pass
+        handler = logging.StreamHandler(stream)
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s | %(message)s"))
         logger.addHandler(handler)
         logger.setLevel(os.environ.get("GSBENCH_LOG_LEVEL", "INFO"))
