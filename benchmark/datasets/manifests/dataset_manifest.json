@@ -1,0 +1,48 @@
+{
+  "name": "gsblender-benchmark",
+  "version": "1.0.0",
+  "released": null,
+  "license": "CC BY 4.0（数据集）/ Apache-2.0（代码）",
+  "frozen_test": true,
+  "_comment": "正式数据集发布前 version 与 released 保持待定。frozen_test=true 表示 test 划分一旦发布不再改动。",
+  "subsets": [
+    {
+      "name": "synthetic-3dgs",
+      "version": "0.1.0",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "root": "benchmark/datasets/synthetic/3dgs",
+      "license": "CC BY 4.0",
+      "notes": "合成资产，带精确几何/材质/光照 GT。当前仅含仓库内生成的 demo 资产。"
+    },
+    {
+      "name": "synthetic-2dgs",
+      "version": "0.1.0",
+      "representation": "2DGS",
+      "kind": "synthetic",
+      "root": "benchmark/datasets/synthetic/2dgs",
+      "license": "CC BY 4.0",
+      "notes": "2DGS 对照集。"
+    },
+    {
+      "name": "real-world-3dgs",
+      "version": "0.0.0",
+      "representation": "3DGS",
+      "kind": "real_world",
+      "root": "benchmark/datasets/real_world/3dgs",
+      "license": "TBD",
+      "notes": "真实资产 + 人工组件级标注，待发布。"
+    }
+  ],
+  "changelog": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-04",
+      "changes": [
+        "建立目录结构、清单、划分与标注格式",
+        "加入仓库内生成的 demo 资产（demo_vase / demo_table）",
+        "正式资产集待下载后登记"
+      ]
+    }
+  ]
+}

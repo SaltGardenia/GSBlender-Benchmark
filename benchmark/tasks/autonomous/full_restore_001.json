@@ -1,0 +1,56 @@
+{
+  "$schema": "../../src/gsblender_benchmark/schemas/task.schema.json",
+  "task_id": "autonomous_full_restore_001",
+  "category": "autonomous",
+  "asset_id": "demo_vase",
+  "representation": "3DGS",
+  "difficulty": "hard",
+  "weight": 1.5,
+  "version": "1.0.0",
+  "evaluation_mode": "agent",
+  "seed": 37,
+  "tags": ["closed_loop", "multi_step", "recovery"],
+  "input": {
+    "instruction": "将花瓶恢复为物理合理的材质：壶身陶瓷（Roughness=0.35、Metallic=0）、把手金属（Roughness=0.22、Metallic=0.95）；完成后再渲染一次做验证，确保未修改非目标区域。",
+    "camera": {"position": [0.0, -3.0, 0.6], "target": [0.0, 0.0, 0.0]},
+    "lighting": {
+      "name": "studio",
+      "presets": [
+        {"name": "studio", "ambient": 0.2, "lights": [{"type": "directional", "direction": [0.3, 0.4, -1.0], "intensity": 1.2}]},
+        {"name": "sunset", "ambient": 0.35, "environment": [1.0, 0.6, 0.4], "lights": [{"type": "point", "position": [2.0, -2.0, 2.0], "intensity": 1.0}]}
+      ],
+      "required_observations": 2
+    },
+    "expected_material": {"handle": {"roughness": 0.22, "metallic": 0.95}, "body": {"roughness": 0.35, "metallic": 0.0}}
+  },
+  "constraints": {
+    "read_only": false,
+    "target_regions": ["body", "handle"],
+    "non_target_regions": [],
+    "max_tool_calls": 16,
+    "time_limit_s": 150
+  },
+  "expected_output": {"type": "autonomous"},
+  "evaluation": {
+    "evaluator": "task_completion",
+    "primary_metric": "task_completion_rate",
+    "pass_threshold": 0.5,
+    "options": {
+      "tolerance": 0.01,
+      "max_umr": 0.05,
+      "budget_tool_calls": 16,
+      "budget_time_s": 150,
+      "success": {
+        "kind": "material",
+        "target_regions": ["handle"],
+        "gt_regions": ["handle"],
+        "expected_values": {"roughness": 0.22, "metallic": 0.95}
+      }
+    }
+  },
+  "ground_truth": {
+    "region_keys": ["handle"],
+    "regions": {"handle": {"label": "handle"}, "body": {"label": "body"}},
+    "expected_values": {"roughness": 0.22, "metallic": 0.95}
+  }
+}

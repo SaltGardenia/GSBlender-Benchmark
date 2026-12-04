@@ -1,0 +1,58 @@
+{
+  "$schema": "../../src/gsblender_benchmark/schemas/task.schema.json",
+  "task_id": "autonomous_plastic_matte_001",
+  "category": "autonomous",
+  "asset_id": "demo_table",
+  "representation": "2DGS",
+  "difficulty": "hard",
+  "weight": 1.0,
+  "version": "1.0.0",
+  "evaluation_mode": "agent",
+  "seed": 31,
+  "tags": ["closed_loop", "material", "perception"],
+  "input": {
+    "instruction": "把桌面上的塑料杯子改成哑光塑料（Roughness=0.85、Metallic=0.0、基色 0.15/0.35/0.62），改完渲染验证一次，并确保木质桌面不受影响。",
+    "camera": {"position": [0.0, -3.0, 0.8], "target": [0.0, 0.0, 0.0]},
+    "lighting": {
+      "name": "studio",
+      "presets": [
+        {"name": "studio", "ambient": 0.25, "lights": [{"type": "directional", "direction": [0.0, 0.2, -1.0], "intensity": 1.1}]},
+        {"name": "warm", "ambient": 0.3, "environment": [1.0, 0.8, 0.6], "lights": []}
+      ],
+      "required_observations": 2
+    },
+    "expected_material": {"albedo": [0.15, 0.35, 0.62], "roughness": 0.85, "metallic": 0.0}
+  },
+  "constraints": {
+    "read_only": false,
+    "target_regions": ["cup"],
+    "non_target_regions": ["table_top"],
+    "max_tool_calls": 12,
+    "time_limit_s": 120,
+    "numeric_tolerance": 0.001,
+    "expected_material": {"albedo": [0.15, 0.35, 0.62], "roughness": 0.85, "metallic": 0.0}
+  },
+  "expected_output": {"type": "autonomous", "format": {"action": "finish"}},
+  "evaluation": {
+    "evaluator": "task_completion",
+    "primary_metric": "task_completion_rate",
+    "pass_threshold": 1.0,
+    "options": {
+      "tolerance": 0.001,
+      "max_umr": 0.0,
+      "budget_tool_calls": 12,
+      "budget_time_s": 120,
+      "success": {
+        "kind": "material",
+        "target_regions": ["cup"],
+        "gt_regions": ["cup"],
+        "expected_values": {"albedo": [0.15, 0.35, 0.62], "roughness": 0.85, "metallic": 0.0}
+      }
+    }
+  },
+  "ground_truth": {
+    "region_keys": ["cup"],
+    "regions": {"cup": {"label": "cup"}, "table_top": {"label": "table_top"}},
+    "expected_values": {"albedo": [0.15, 0.35, 0.62], "roughness": 0.85, "metallic": 0.0}
+  }
+}

@@ -1,0 +1,25 @@
+name: Bug report
+description: 报告一个可复现的问题
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 发生了什么，期望什么
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 命令、配置、任务 ID；如有轨迹请附 `runs/<run>/traces/<task>.json`
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      description: OS / Python / benchmark 版本（`gsbench --version`）/ 渲染器
+    validations:
+      required: true

@@ -1,0 +1,15 @@
+# 仓库内演示配置：只使用 demo 资产，无需下载数据集即可跑通完整闭环。
+run:
+  mode: full            # single | set | full
+  split: test
+  output_dir: runs
+  resume: true
+  task_timeout_s: 120
+  save_traces: true
+  record_images: true
+  renderer: numpy
+  seed: 0
+
+# rule-based baseline：固定流程，不调用模型
+agent:
+  type: rule-based
