@@ -1,0 +1,8 @@
+# Single-step VLM（Model Evaluation）。真实调用时由外部注入 respond 函数；
+# 离线复现时可以在这里写 responses 脚本（见 docs/agent_adapter.md）。
+type: single-step-vlm
+model: TODO-model-version
+responses:
+  - content:
+      action: answer
+      count: 0

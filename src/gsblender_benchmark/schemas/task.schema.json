@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SaltGardenia/GSBlender-Benchmark/schemas/task.schema.json",
+  "title": "GSBlender Benchmark Task",
+  "description": "单个 Benchmark 任务。ground_truth 只对 Evaluator 可见，绝不允许出现在 input / expected_output 中。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "category",
+    "asset_id",
+    "representation",
+    "input",
+    "evaluation"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.\\-]{2,127}$",
+      "description": "唯一任务 ID，建议 <category>_<subtask>_<number>"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "understanding",
+        "editing",
+        "reconstruction",
+        "autonomous"
+      ]
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "representation": {
+      "type": "string",
+      "enum": [
+        "3DGS",
+        "2DGS"
+      ]
+    },
+    "difficulty": {
+      "type": "string",
+      "enum": [
+        "easy",
+        "medium",
+        "hard"
+      ],
+      "default": "easy"
+    },
+    "weight": {
+      "type": "number",
+      "minimum": 0,
+      "default": 1.0
+    },
+    "version": {
+      "type": "string",
+      "default": "1.0.0",
+      "description": "任务所属 Benchmark 版本"
+    },
+    "evaluation_mode": {
+      "type": "string",
+      "enum": [
+        "model",
+        "agent"
+      ],
+      "default": "agent",
+      "description": "model = 直接回答（单次/多次模型调用）；agent = 通过工具操作。两者不混排。"
+    },
+    "seed": {
+      "type": "integer",
+      "default": 0
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "input": {
+      "type": "object",
+      "description": "Agent 可见输入。禁止出现任何 GT 语义的键。",
+      "required": [
+        "instruction"
+      ],
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "camera": {
+          "type": "object"
+        },
+        "lighting": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "ground_truth": {
+      "type": "object",
+      "description": "GT 区域、材料、几何、可见性等，仅 Evaluator 可见。",
+      "properties": {
+        "region_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "regions": {
+          "type": "object"
+        },
+        "expected_values": {
+          "type": "object"
+        },
+        "attributes": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "constraints": {
+      "type": "object",
+      "properties": {
+        "allowed_tools": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "forbidden_tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "non_target_regions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_regions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "read_only": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_tool_calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "time_limit_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "numeric_tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1e-06
+        }
+      },
+      "additionalProperties": true
+    },
+    "expected_output": {
+      "type": "object",
+      "description": "预期输出的形态声明（不含 GT 数值），Evaluator 用它决定如何解析 Agent 输出。",
+      "additionalProperties": true
+    },
+    "evaluation": {
+      "type": "object",
+      "required": [
+        "evaluator"
+      ],
+      "properties": {
+        "evaluator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "primary_metric": {
+          "type": "string",
+          "default": "score"
+        },
+        "metric_weights": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "pass_threshold": {
+          "type": "number",
+          "default": 0.5
+        },
+        "options": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,72 @@
+name: tests
+
+# 单元 + 集成 + 端到端测试，外加静态检查与 demo 闭环冒烟。
+#
+# 说明：
+#   * 不依赖 Blender / GPU / 数据集——所有测试都用仓库内生成的 demo 资产，
+#     渲染走 numpy 后端，因此可以在普通 GitHub runner 上跑完。
+#   * 只为 PR 与 dev/main 的推送触发；不在版本 PR 上重复跑（promote 流程自己会合并）。
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      # 校验源码目录都进了 git：.gitignore 里的 `reports/`、`runs/` 一类规则曾误伤
+      # src/gsblender_benchmark/reports，导致包没入库、本地检查也看不到。
+      # 用 git ls-files 对比磁盘，缺文件就失败。
+      - name: Source tree matches git index
+        run: python scripts/check_tracked_sources.py
+
+      - name: Lint (ruff)
+        run: python -m ruff check src tests scripts examples
+
+      - name: Unit / integration / e2e tests
+        run: python -m pytest -q --timeout=300
+
+      - name: Demo benchmark smoke test
+        # 无 GPU / 无 Blender 下跑通完整闭环：生成资产 → 两个 baseline → 报告 → Exact Replay
+        run: |
+          python scripts/generate_demo_data.py
+          python scripts/validate_dataset.py
+          python examples/run_demo.py --output-dir runs/ci --report-dir reports/ci
+          python -m gsblender_benchmark.cli leaderboard --ingest reports/ci/demo-rule-based/summary.json reports/ci/demo-random/summary.json --store runs/ci/leaderboard.json --benchmark-version 1.0.0 --out runs/ci/leaderboard.md
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: benchmark-report-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: |
+            reports/ci
+            runs/ci
+          if-no-files-found: ignore

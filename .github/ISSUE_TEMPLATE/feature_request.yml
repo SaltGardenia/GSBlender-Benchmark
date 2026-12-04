@@ -1,0 +1,24 @@
+name: Feature request
+description: 新任务、指标、评测器或 Agent 接入
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 类型
+      options:
+        - 新任务 (task)
+        - 新指标 (metric)
+        - 新评测器 (evaluator)
+        - 新 Agent / Baseline
+        - 数据集
+        - 文档 / 工具
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: 说明
+      description: 目标、输入输出、如何评测（请参考 docs/README.md 的对应章节）
+    validations:
+      required: true
