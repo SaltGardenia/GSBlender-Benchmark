@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
+from collections.abc import Iterable
 
 from ..utils import ensure_dir, write_json_atomic
-from .metrics import CATEGORIES, ScoreBoard, compute_scores, group_outcomes
+from .metrics import CATEGORIES, ScoreBoard, compute_scores
 
 __all__ = ["ReportGenerator", "build_report_payload", "render_markdown", "write_csv", "export_summary_blurb"]
 

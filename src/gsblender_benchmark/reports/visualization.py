@@ -12,7 +12,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -144,7 +145,7 @@ def render_comparison_table(rows: Sequence[dict[str, Any]], *, width: int = 720,
     canvas = _canvas(width, height)
     headers = ["agent", "model", "tool_calls", "score"]
     col_width = width // len(headers)
-    for c, header in enumerate(headers):
+    for c in range(len(headers)):
         _rect(canvas, c * col_width + 4, 4, (c + 1) * col_width - 4, 4 + row_height - 2, PALETTE["grid"])
     for r, row in enumerate(rows):
         for c, header in enumerate(headers):
