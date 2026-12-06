@@ -27,6 +27,7 @@ from .gaussian import AssetView, GaussianAsset
 
 __all__ = [
     "ToolError",
+    "EmptySelectionError",
     "PermissionDeniedError",
     "BudgetExceededError",
     "ToolContext",
@@ -46,6 +47,10 @@ GUARDED_OBSERVATION_KEYS = frozenset({"image", "images", "render", "renders", "c
 
 class ToolError(RuntimeError):
     """工具内部失败（参数非法、资产状态不支持等）。"""
+
+
+class EmptySelectionError(ToolError):
+    """选区为空（``use_current_selection`` 或 ``indices`` 解析后没有任何 Gaussian）。"""
 
 
 class PermissionDeniedError(ToolError):
@@ -359,6 +364,8 @@ class AgentSession:
         self._closed = False
         self.agent_info: dict[str, Any] = {}
         self._version_at_call_start = asset.version
+        #: 当前正在执行的工具调用名（供渲染工具标记 Observation，避免轨迹重复记事件）
+        self.active_tool: str | None = None
         if artifact_dir is not None:
             ensure_dir(artifact_dir)
 
@@ -421,12 +428,15 @@ class AgentSession:
                 self._check_observation_budget()
                 observation_delta = 1
             ctx = ToolContext(asset=self.asset, session=self, selection=self.selection, last_observation=self.last_observation)
+            self.active_tool = tool
             try:
                 outcome = spec.handler(ctx, arguments)
             except (ToolError, PermissionDeniedError, BudgetExceededError):
                 raise
             except Exception as exc:  # 工具内部异常统一转成失败结果，隔离到单次调用
                 raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+            finally:
+                self.active_tool = None
             result = self._normalize_outcome(outcome, spec)
             self.selection = ctx.selection
             self.last_observation = ctx.last_observation
@@ -545,7 +555,7 @@ class AgentSession:
                 render_settings={**settings, **payload.get("render_settings", {})},
                 extra={k: v for k, v in payload.items() if k not in {"image", "camera", "lighting", "render_settings", "kind"}},
                 rendered=True,
-                tool=kwargs.get("tool"),
+                tool=kwargs.get("tool") or self.active_tool,
             )
         self._check_observation_budget()
         self.stats.observation_calls += 1

@@ -1,7 +1,7 @@
 # 快速开始
 
 本文档带你从零跑到第一个完整评测闭环。**不需要 GPU、不需要 Blender、不需要下载数据集**——
-仓库内置的 demo 资产会在需要时自动生成。
+仓库内置的 16 个生产合成资产（带精确 GT）会在需要时自动生成。
 
 ## 1. 环境要求
 
@@ -38,24 +38,27 @@ export https_proxy=http://127.0.0.1:7897 http_proxy=http://127.0.0.1:7897
 $env:https_proxy="http://127.0.0.1:7897"
 ```
 
-## 3. 生成 demo 资产
+## 3. 生成生产资产
 
 ```bash
-python scripts/generate_demo_data.py
+python scripts/generate_production_data.py --scan
 ```
 
-输出两个合成资产（可随时重建，已在 `.gitignore` 中）：
+生成 21 个生产任务用到的 16 个主资产 + 隐藏故障变体 + P15 参考图（可随时重建，已在 `.gitignore` 中）。
+完整清单见 [task_matrix.md](task_matrix.md)。每个资产都带 Agent 可见的 `region_ids`/`region_names`
+与仅 Evaluator 可见的 `*_gt` 数组（组件、材料区域、层级、连接、Pivot、伪影标记、可见性）。
 
-- `benchmark/datasets/synthetic/3dgs/demo_vase/asset.npz` —— 3DGS 花瓶，`body`（陶瓷）+ `handle`（金属）
-- `benchmark/datasets/synthetic/2dgs/demo_table/asset.npz` —— 2DGS 桌面，`table_top`（木）+ `cup`（塑料）
+任务定义本身也是生成出来的（GT 直接读资产，避免手工抄写出错）：
 
-两个资产都带 Agent 可见的 `region_ids`/`region_names` 与仅 Evaluator 可见的 `*_gt` 数组。
+```bash
+python scripts/generate_production_tasks.py
+```
 
 ## 4. 自检
 
 ```bash
 python scripts/validate_dataset.py
-python -m pytest -q            # 172 个测试，约 15 秒
+python -m pytest -q            # 206 个测试，约 17 秒
 ```
 
 ## 5. 跑一次 Benchmark
@@ -64,8 +67,8 @@ python -m pytest -q            # 172 个测试，约 15 秒
 # 方式 A：配置文件（test split，rule-based baseline，跑完直接出报告）
 python scripts/run_benchmark.py --config configs/benchmark/demo.yaml --report
 
-# 方式 B：指定任务目录与 Agent
-python scripts/run_benchmark.py --tasks benchmark/tasks/editing --agent rule-based --report
+# 方式 B：只跑结构类任务（P01–P03，第一优先级）
+python scripts/run_benchmark.py --tasks benchmark/tasks/structured --agent rule-based --report
 
 # 方式 C：随机 baseline
 python scripts/run_benchmark.py --split test --agent configs/agents/random.yaml --report
@@ -98,7 +101,7 @@ python examples/run_demo.py
 ```bash
 gsbench run --config configs/benchmark/demo.yaml --report
 gsbench report runs/run-20260101-120000 --output-dir reports
-gsbench replay runs/.../traces/editing_geometry_move_001.json --report out/replay.md
+gsbench replay runs/.../traces/p01_component_decomposition.json --report out/replay.md
 gsbench compare trace_a.json trace_b.json
 gsbench leaderboard --ingest reports/demo-rule-based --benchmark-version 1.0.0
 gsbench validate
@@ -108,7 +111,7 @@ gsbench list tasks|agents|evaluators|metrics|datasets
 ## 8. 接入正式数据集
 
 1. 按 `benchmark/datasets/README.md` 的目录约定放好资产；
-2. 在 `benchmark/datasets/asset_library.json` 登记（或 `python scripts/generate_demo_data.py --scan` 自动扫描）；
+2. 在 `benchmark/datasets/asset_library.json` 登记（或 `python scripts/generate_production_data.py --scan` 自动扫描）；
 3. `python scripts/validate_dataset.py --strict` 确认 GT 标注质量；
 4. 把 `configs/benchmark/full_test.yaml` 里的 `split: test` 保持固定，再运行：
 

@@ -53,11 +53,11 @@ jobs:
       - name: Unit / integration / e2e tests
         run: python -m pytest -q --timeout=300
 
-      - name: Demo benchmark smoke test
-        # 无 GPU / 无 Blender 下跑通完整闭环：生成资产 → 两个 baseline → 报告 → Exact Replay
+      - name: Production benchmark smoke test
+        # 无 GPU / 无 Blender 下跑通完整闭环：生成 21 个生产任务资产 → 两个 baseline → 报告 → Exact Replay
         run: |
-          python scripts/generate_demo_data.py
-          python scripts/validate_dataset.py
+          python scripts/generate_production_data.py --scan
+          python scripts/validate_dataset.py --tasks benchmark/tasks
           python examples/run_demo.py --output-dir runs/ci --report-dir reports/ci
           python -m gsblender_benchmark.cli leaderboard --ingest reports/ci/demo-rule-based/summary.json reports/ci/demo-random/summary.json --store runs/ci/leaderboard.json --benchmark-version 1.0.0 --out runs/ci/leaderboard.md
 

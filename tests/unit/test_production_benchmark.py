@@ -1,0 +1,317 @@
+"""生产级评测器与生产数据集的行为测试。
+
+覆盖三层：
+
+1. 数据集完整性：21 个任务、16 个主资产 + 变体都能加载，GT 与资产对齐；
+2. 隐藏故障：变体只改「可观测输入」，不破坏 GT 结构；
+3. 评测器：五维汇总、硬性门槛、以及几条关键的生产约束
+   （修复不能删真结构、轻量化不能被压缩率骗分、MSA 在越权修改时为 0）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from gsblender_benchmark.core.gaussian import GaussianAsset
+from gsblender_benchmark.core.production_assets import (
+    ASSET_SPECS,
+    SPECS,
+    build_asset,
+    build_variant,
+)
+from gsblender_benchmark.core.session import AgentSession, SessionRecord, SessionStats
+from gsblender_benchmark.core.task import PRODUCTION_DIMENSIONS, BenchmarkTask, Category, Difficulty, Variant
+from gsblender_benchmark.core.tools import build_toolset
+from gsblender_benchmark.evaluators import build_evaluator
+from gsblender_benchmark.evaluators.production.common import assemble
+
+REPO = Path(__file__).resolve().parents[2]
+TASKS = REPO / "benchmark/tasks"
+
+
+# ---------------------------------------------------------------- dataset
+
+
+def test_task_matrix_is_complete():
+    files = sorted(TASKS.rglob("*.json"))
+    assert len(files) == 21
+    tasks = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    assert {t["spec_id"] for t in tasks} == set(SPECS)
+    assert {t["category"] for t in tasks} == {c.value for c in Category}
+    assert {t["difficulty"] for t in tasks} <= {"A", "S"}
+
+
+def test_every_task_has_composite_requirements_and_deliverables():
+    for path in TASKS.rglob("*.json"):
+        task = json.loads(path.read_text(encoding="utf-8"))
+        assert task["constraints"]["max_tool_calls"] >= 20, task["task_id"]
+        assert len(task["input"]["deliverables"]) >= 2, task["task_id"]
+        assert task["ground_truth"]["min_tool_calls"] >= 2
+        assert task["evaluation"]["primary_metric"] == "overall"
+        # 指令不能泄漏 GT 数值（材料参数只允许通过 expected_material 交给 Agent）
+        instruction = task["input"]["instruction"]
+        for leak in ("albedo", "metallic=", "roughness="):
+            assert leak not in instruction.lower(), (task["task_id"], leak)
+
+
+def test_gt_component_labels_align_with_assets():
+    for path in TASKS.rglob("*.json"):
+        task = json.loads(path.read_text(encoding="utf-8"))
+        asset = build_asset(task["asset_id"])
+        labels = task["ground_truth"]["component_labels"]
+        assert len(labels) == asset.count, task["task_id"]
+        components = task["ground_truth"]["components"]
+        present = {int(v) for v in np.asarray(labels) if v >= 0}
+        assert present == set(range(len(components))), task["task_id"]
+
+
+def test_production_assets_carry_full_gt():
+    for asset_id in ASSET_SPECS:
+        asset = build_asset(asset_id)
+        for key in ("component_ids_gt", "material_region_ids_gt", "albedo_gt", "roughness_gt", "metallic_gt", "normal_gt", "visible_gt", "preserve_gt", "artifact_gt"):
+            assert key in asset, (asset_id, key)
+        graph = asset.metadata.extra["gt_graph"]
+        assert graph["hierarchy"] and graph["pivots"]
+        # 材料标签覆盖每个点（允许 -1 表示不属于任何材料，例如扫描伪影）
+        ids = np.asarray(asset.get("material_region_ids_gt")).reshape(-1)
+        assert ids.shape[0] == asset.count
+        assert ids.min() >= -1
+
+
+@pytest.mark.parametrize("variant", [v.value for v in Variant if v.value != "clean"])
+def test_variants_preserve_gt_structure(variant):
+    """隐藏故障只改可观测输入：组件 GT、材料标签长度、Pivots 的语义都保持有效。"""
+    base = build_asset("prod_drill")
+    variant_id, asset = build_variant("prod_drill", variant)
+    assert asset.metadata.asset_id == variant_id
+    assert np.asarray(asset.get("material_region_ids_gt")).shape[0] == asset.count
+    graph = asset.metadata.extra["gt_graph"]
+    if variant != "corrupted":  # corrupted 故意给出错误初始分割
+        assert set(graph["pivots"]) == set(base.metadata.extra["gt_graph"]["pivots"])
+        variant_ids = np.asarray(asset.get("component_ids_gt"))
+        base_ids = np.asarray(base.get("component_ids_gt"))
+        if variant != "incomplete":  # incomplete 会真的删掉未观察到的点
+            assert np.array_equal(variant_ids[: base.count], base_ids)
+        else:
+            assert len(np.unique(variant_ids)) == len(np.unique(base_ids))
+    assert len(np.unique(np.asarray(asset.get("component_ids_gt")))) > 1
+
+
+def test_scan_asset_marks_artifacts_and_real_structure():
+    asset = build_asset("prod_lamp_scan")
+    artifacts = np.asarray(asset.get("artifact_gt")).reshape(-1)
+    preserve = np.asarray(asset.get("preserve_gt")).reshape(-1)
+    assert artifacts.sum() > 0  # 飞点/重影
+    assert preserve.sum() > 0  # 细天线 + 透明灯罩
+    assert not np.any(artifacts & preserve)
+    counts = asset.metadata.extra["artifact_counts"]
+    assert counts["outliers"] > 0 and counts["ghosts"] > 0
+
+
+def test_reference_image_exists_for_p15():
+    path = REPO / "benchmark/datasets/synthetic/3dgs/prod_headphones_ref/reference.npz"
+    if not path.is_file():
+        pytest.skip("reference image not generated in this checkout")
+    with np.load(path, allow_pickle=False) as data:
+        image = data["image"]
+    assert image.ndim == 3 and image.shape[-1] == 3
+    assert float(image.mean()) > 0
+
+
+# ---------------------------------------------------------------- evaluators
+
+
+def _record(before: GaussianAsset, after: GaussianAsset, *, final_output=None, deleted: np.ndarray | None = None) -> SessionRecord:
+    return SessionRecord(
+        task_id="t",
+        final_output=final_output,
+        initial_snapshot=before.snapshot(),
+        final_snapshot=after.snapshot(),
+        stats=SessionStats(tool_calls=5, wall_time_s=1.0),
+    )
+
+
+def _task(evaluator: str, **gt) -> BenchmarkTask:
+    return BenchmarkTask.from_dict(
+        {
+            "task_id": "unit_prod_001",
+            "category": "repair",
+            "asset_id": "unit",
+            "representation": "3DGS",
+            "input": {"instruction": "x", "deliverables": ["report"]},
+            "evaluation": {"evaluator": evaluator, "primary_metric": "overall", "pass_threshold": 0.5, "options": {}},
+            "ground_truth": gt,
+            "difficulty": "S",
+            "variant": "noisy",
+            "spec_id": "P04",
+        }
+    )
+
+
+def _without(asset: GaussianAsset, keep: np.ndarray) -> GaussianAsset:
+    arrays = {}
+    for key in asset.array_names:
+        value = np.asarray(asset.get(key))
+        if value.ndim and value.shape[0] == asset.count and not key.endswith("_names"):
+            arrays[key] = value[keep]
+        else:
+            arrays[key] = value
+    return GaussianAsset(arrays, asset.metadata)
+
+
+def test_assemble_reports_dimensions_and_hard_gates():
+    from gsblender_benchmark.evaluators.base import EvaluationResult
+
+    task = _task("repair")
+    result = EvaluationResult(
+        task_id=task.task_id,
+        evaluator="x",
+        metrics={"structural_score": 0.9, "visual_quality": 0.4},
+        primary_metric="structural_score",
+        score=0.9,
+        passed=False,
+    )
+    out = assemble(result, task, dimension_map={"structural_quality": "structural_score", "visual_quality": "visual_quality"})
+    # 映射里只声明了两个维度时，其余维度用主指标兜底（production_quality）或不出现，不会凭空出现 1.0
+    assert {"structural_quality", "visual_quality", "overall"} <= set(out.metrics["dimensions"])
+    assert set(out.metrics["dimensions"]) <= set(PRODUCTION_DIMENSIONS) | {"overall"}
+    assert out.metrics["dimensions"]["structural_quality"] == pytest.approx(0.9)
+    assert out.metrics["dimensions"]["overall"] < 0.9  # 视觉维度拉低均值
+    assert out.metrics["hard_gates_passed"] is False  # 视觉 0.4 < 默认门槛 0.5
+    assert out.passed is False
+
+
+def test_repair_evaluator_rewards_cleaning_outliers_only():
+    asset = build_asset("prod_lamp_scan")
+    artifacts = np.asarray(asset.get("artifact_gt")).reshape(-1)
+    task = _task("repair", true_structure_indices=np.flatnonzero(np.asarray(asset.get("preserve_gt")).reshape(-1)).tolist())
+
+    good = _without(asset, ~artifacts)
+    result = build_evaluator("repair", {}).evaluate(task, _record(asset, good, final_output={"report": {}}), asset=good)
+    assert result.metrics["artifact_removal"] == pytest.approx(1.0)
+    assert result.metrics["unintended_deletion_rate"] == 0.0
+
+    # 连真结构一起删掉 → 细节保持下降，硬门槛不过
+    preserve = np.asarray(asset.get("preserve_gt")).reshape(-1)
+    bad = _without(asset, ~(artifacts | preserve))
+    result_bad = build_evaluator("repair", {}).evaluate(task, _record(asset, bad, final_output={}), asset=bad)
+    assert result_bad.metrics["unintended_deletion_rate"] > 0.5
+    assert result_bad.score < result.score
+    assert result_bad.passed is False
+
+
+def test_lightweighting_needs_compression_and_quality():
+    asset = build_asset("prod_mug_dense")
+    task = _task("lightweighting")
+    task.evaluation.options.update({"target_ratio": 0.6, "min_silhouette": 0.8})
+    keep = np.zeros(asset.count, dtype=bool)
+    keep[::4] = True  # 保留 25%，超过目标压缩率
+    compressed = _without(asset, keep)
+    result = build_evaluator("lightweighting", task.evaluation.options).evaluate(
+        task, _record(asset, compressed), asset=compressed
+    )
+    assert result.metrics["compression_gate"] == 1.0
+    assert result.metrics["gaussian_count_reduction"] == pytest.approx(0.75, abs=0.01)
+    assert 0.0 <= result.score <= 1.0
+
+    # 只删 5% → 压缩不达标
+    keep2 = np.ones(asset.count, dtype=bool)
+    keep2[: int(asset.count * 0.05)] = False
+    barely = _without(asset, keep2)
+    result2 = build_evaluator("lightweighting", task.evaluation.options).evaluate(task, _record(asset, barely), asset=barely)
+    assert result2.metrics["compression_gate"] == 0.0
+    assert result2.passed is False
+
+
+def test_material_swap_penalises_protected_modification():
+    asset = build_asset("prod_headphones")
+    names = [str(n) for n in np.asarray(asset.get("region_names_gt")).reshape(-1)]
+    ids = np.asarray(asset.get("component_ids_gt")).reshape(-1)
+    target = np.isin(ids, [names.index("shell_l"), names.index("shell_r")])
+    protected = np.isin(ids, [names.index("hinge_l")])
+
+    edited = _without(asset, np.ones(asset.count, dtype=bool))
+    albedo = np.asarray(edited.get("albedo")).copy()
+    albedo[target] = np.array([0.92, 0.90, 0.86], dtype=np.float32)
+    edited.update("albedo", albedo.astype(np.float32))
+    albedo_bad = albedo.copy()
+    albedo_bad[protected] = np.array([0.1, 0.1, 0.1], dtype=np.float32)  # 越权改了金属转轴
+    overreach = _without(asset, np.ones(asset.count, dtype=bool))
+    overreach.update("albedo", albedo_bad.astype(np.float32))
+
+    task = _task("material_swap")
+    task.constraints.target_regions = ["shell_l", "shell_r"]
+    task.constraints.non_target_regions = ["hinge_l"]
+    task.ground_truth.update(
+        {
+            "target_regions": ["shell_l", "shell_r"],
+            "protected_regions": ["hinge_l"],
+            "expected_material": {"albedo": [0.92, 0.90, 0.86]},
+            "design_requirements": [],
+            "variants": ["black", "white", "champagne"],
+        }
+    )
+    ok = build_evaluator("material_swap", {}).evaluate(task, _record(asset, edited, final_output={"materials": {}}), asset=edited)
+    bad = build_evaluator("material_swap", {}).evaluate(task, _record(asset, overreach, final_output={"materials": {}}), asset=overreach)
+    assert ok.metrics["non_target_modification_rate"] == 0.0
+    assert bad.metrics["non_target_modification_rate"] > 0.5
+    assert bad.score < ok.score
+    assert bad.metrics["hard_gates_passed"] is False
+
+
+def test_component_decomposition_scores_partition():
+    asset = build_asset("prod_drill")
+    names = [str(n) for n in np.asarray(asset.get("region_names_gt")).reshape(-1)]
+    ids = np.asarray(asset.get("component_ids_gt")).reshape(-1)
+    components = {name: np.flatnonzero(ids == i).tolist() for i, name in enumerate(names)}
+    final_output = {
+        "components": components,
+        "hierarchy": (asset.metadata.extra["gt_graph"]["hierarchy"]),
+        "pivots": asset.metadata.extra["gt_graph"]["pivots"],
+    }
+    task = _task("component_decomposition")
+    task.ground_truth.update(
+        {
+            "hierarchy": asset.metadata.extra["gt_graph"]["hierarchy"],
+            "pivots": asset.metadata.extra["gt_graph"]["pivots"],
+            "expected_components": len(names),
+        }
+    )
+    result = build_evaluator("component_decomposition", {}).evaluate(
+        task, _record(asset, asset, final_output=final_output), asset=asset
+    )
+    assert result.metrics["component_iou"] == pytest.approx(1.0)
+    assert result.metrics["hierarchy_f1"] == pytest.approx(1.0)
+    assert result.metrics["pivot_accuracy"] == pytest.approx(1.0)
+
+
+def test_each_production_evaluator_runs_on_its_own_task():
+    """21 个任务各自的 evaluator 都能在「空交付」的会话上给出结果（不崩溃）。"""
+    from gsblender_benchmark.datasets.loader import Dataset
+
+    dataset = Dataset.load(root=REPO)
+    for task in dataset.tasks:
+        asset = dataset.library.load_asset(task.asset_id)
+        session = AgentSession(
+            task_id=task.task_id,
+            asset=asset,
+            tools=build_toolset(),
+            constraints=task.constraints,
+            renderer=None,
+        )
+        record = session.finish({"action": "finish"})
+        evaluator = build_evaluator(task.evaluation.evaluator, task.evaluation.options)
+        result = evaluator.evaluate(task, record, asset=asset)
+        assert 0.0 <= result.score <= 1.0, task.task_id
+        assert result.metrics.get("dimensions"), task.task_id
+
+
+def test_difficulty_and_variant_enums_are_production_ready():
+    assert Difficulty("A") is Difficulty.ADVANCED
+    assert Difficulty("S") is Difficulty.SPECIALIST
+    assert Difficulty("easy") is Difficulty.ADVANCED  # 旧值映射
+    assert Variant("corrupted") is Variant.CORRUPTED

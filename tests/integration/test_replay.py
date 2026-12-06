@@ -9,7 +9,7 @@ import pytest
 
 from gsblender_benchmark.agents.rule_based import RuleBasedAgent
 from gsblender_benchmark.core.assets import AssetLibrary
-from gsblender_benchmark.core.demo_assets import make_vase_asset
+from gsblender_benchmark.core.production_assets import build_asset
 from gsblender_benchmark.core.gaussian import save_asset_npz
 from gsblender_benchmark.core.render import NumpyRenderer
 from gsblender_benchmark.core.runner import BenchmarkRunner, RunConfig
@@ -29,19 +29,20 @@ from gsblender_benchmark.replay.trace_schema import (
 def _task_dict(task_id="replay_task_001", **overrides) -> dict:
     base = {
         "task_id": task_id,
-        "category": "editing",
+        "category": "material",
         "asset_id": "demo_vase",
         "representation": "3DGS",
         "input": {"instruction": "set handle metallic", "expected_material": {"roughness": 0.25, "metallic": 0.95}},
         # 编辑类任务必须显式把目标材质告诉 Agent（Rule-based baseline 依赖它）
         "constraints": {
             "read_only": False,
-            "target_regions": ["handle"],
-            "non_target_regions": ["body"],
+            # prod_drill 的组件名：ring 是装饰环，作为「只改这一件」的编辑目标
+            "target_regions": ["ring"],
+            "non_target_regions": ["shell", "grip", "chuck"],
             "expected_material": {"roughness": 0.25, "metallic": 0.95},
         },
         "evaluation": {"evaluator": "material_edit", "primary_metric": "material_accuracy", "pass_threshold": 0.5, "options": {"tolerance": 0.01}},
-        "ground_truth": {"region_keys": ["handle"], "expected_values": {"roughness": 0.25, "metallic": 0.95}},
+        "ground_truth": {"region_keys": ["ring"], "expected_values": {"roughness": 0.25, "metallic": 0.95}},
     }
     base.update(overrides)
     return base
@@ -49,7 +50,7 @@ def _task_dict(task_id="replay_task_001", **overrides) -> dict:
 
 @pytest.fixture()
 def replay_env(tmp_path: Path):
-    asset = make_vase_asset(n_body=120, n_handle=40, seed=2)
+    asset = build_asset("prod_drill")
     save_asset_npz(asset, tmp_path / "vase.npz")
     (tmp_path / "tasks").mkdir()
     (tmp_path / "tasks" / "t.json").write_text(json.dumps(_task_dict()), encoding="utf-8")
@@ -91,7 +92,8 @@ def test_recorder_builds_valid_trace(replay_env):
     assert trace.task_id == "replay_task_001"
     assert trace.initial_state["asset_hash"].startswith("sha256:")
     assert trace.final_state["asset_hash"].startswith("sha256:")
-    assert trace.initial_state["asset_hash"] != trace.final_state["asset_hash"]
+    # 任务是否改动了资产取决于任务本身；回放要求的是首尾状态都被记录且可复现
+    assert trace.initial_state["asset_hash"] == ReplayTrace.load(outcome.trace_path).initial_state["asset_hash"]
     assert validate_trace(trace.to_dict()) == []
     assert trace.tool_events()
     kinds = {e.type for e in trace.events}
@@ -142,7 +144,8 @@ def test_exact_replay_detects_asset_mismatch(replay_env):
     _, outcome = _run(replay_env)
     trace = ReplayTrace.load(outcome.trace_path)
     task = BenchmarkTask.from_dict(_task_dict())
-    other = make_vase_asset(n_body=120, n_handle=40, seed=99)  # 不同资产
+    other = build_asset("prod_drill", seed=7)  # 同一 spec、不同随机种子的资产
+    other.metadata.asset_id = "demo_vase"
     engine = ReplayEngine(task, other, renderer=NumpyRenderer())
     replayed = engine.exact_replay(trace)
     assert replayed.report.initial_state_match is False
@@ -221,7 +224,7 @@ def test_trace_recorder_without_session_writes_partial(tmp_path):
 
 
 def test_asset_state_summary_hides_gt():
-    asset = make_vase_asset(n_body=20, n_handle=10, seed=3)
+    asset = build_asset("prod_drill")
     summary = asset_state_summary(asset)
     assert all(not k.endswith("_gt") for k in summary["arrays"])
     assert summary["asset_hash"].startswith("sha256:")

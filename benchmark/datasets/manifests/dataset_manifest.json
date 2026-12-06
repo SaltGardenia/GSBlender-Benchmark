@@ -1,48 +1,45 @@
 {
-  "name": "gsblender-benchmark",
-  "version": "1.0.0",
+  "name": "gsblender-production-benchmark",
+  "version": "2.0.0",
   "released": null,
   "license": "CC BY 4.0（数据集）/ Apache-2.0（代码）",
-  "frozen_test": true,
-  "_comment": "正式数据集发布前 version 与 released 保持待定。frozen_test=true 表示 test 划分一旦发布不再改动。",
+  "frozen_test": false,
+  "_comment": "生产 Benchmark 数据集清单。资产为仓库内按固定种子生成的合成产品扫描（含精确 GT 与已知退化），正式真实扫描集发布时 version 升到 3.x 并冻结 test。",
   "subsets": [
     {
-      "name": "synthetic-3dgs",
-      "version": "0.1.0",
+      "name": "synthetic-production-3dgs",
+      "version": "1.0.0",
       "representation": "3DGS",
       "kind": "synthetic",
       "root": "benchmark/datasets/synthetic/3dgs",
       "license": "CC BY 4.0",
-      "notes": "合成资产，带精确几何/材质/光照 GT。当前仅含仓库内生成的 demo 资产。"
+      "notes": "P01–P16 / G01–G05 主资产 + 隐藏故障变体（noisy / incomplete / ambiguous / corrupted / adversarial），每份都带组件、层级、连接、Pivot、材料与伪影 GT。"
     },
     {
-      "name": "synthetic-2dgs",
-      "version": "0.1.0",
-      "representation": "2DGS",
-      "kind": "synthetic",
-      "root": "benchmark/datasets/synthetic/2dgs",
-      "license": "CC BY 4.0",
-      "notes": "2DGS 对照集。"
-    },
-    {
-      "name": "real-world-3dgs",
+      "name": "real-world-production-3dgs",
       "version": "0.0.0",
       "representation": "3DGS",
       "kind": "real_world",
       "root": "benchmark/datasets/real_world/3dgs",
       "license": "TBD",
-      "notes": "真实资产 + 人工组件级标注，待发布。"
+      "notes": "真实扫描产品 + 人工组件/材料级标注，待发布。"
     }
   ],
   "changelog": [
     {
+      "version": "2.0.0",
+      "date": "2026-12-06",
+      "changes": [
+        "从工具调用测试升级为生产任务 Benchmark：替换旧的四类 7 个任务为 P01–P16 + G01–G05 共 21 个复合任务",
+        "新增 16 个合成生产资产与 11 个隐藏故障变体，配套精确 GT",
+        "新增五维验收 + 两个贯穿维度的评分体系与硬性门槛",
+        "移除 demo_vase / demo_table 演示资产"
+      ]
+    },
+    {
       "version": "0.1.0",
       "date": "2026-12-04",
-      "changes": [
-        "建立目录结构、清单、划分与标注格式",
-        "加入仓库内生成的 demo 资产（demo_vase / demo_table）",
-        "正式资产集待下载后登记"
-      ]
+      "changes": ["建立目录结构、清单、划分与标注格式"]
     }
   ]
 }

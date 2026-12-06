@@ -25,13 +25,14 @@
 | 统一 Task Schema + JSON Schema 校验 + GT 隔离 | ✅ 已实现 |
 | Benchmark Runner / 三种运行模式 / 超时 / 失败隔离 / 断点续跑 | ✅ 已实现 |
 | Agent Adapter（Python 对象/函数、SDK、MCP、VLM）与统一工具协议 | ✅ 已实现 |
-| Understanding / Editing / Reconstruction / Autonomous 四类评测器 | ✅ 已实现（21 个 Evaluator） |
+| 生产任务 Evaluator（structured / repair / optimization / material / scene / engineering / creation / grand_challenge） | ✅ 已实现（21 个任务的专用 Evaluator + 旧版通用 Evaluator） |
 | 统一指标（Region IoU、P/R/F1、Boundary F1、材料 MAE/RMSE、PSNR/SSIM/LPIPS、UMR、OSR、TCR、RSR、覆盖率、View Efficiency、置信区间） | ✅ 已实现 |
 | Exact Replay / Agent Replay / Cross-Agent Replay + 轨迹 Schema | ✅ 已实现 |
 | 报告（JSON / Markdown / CSV）、可视化数据、Leaderboard、综合评分 | ✅ 已实现 |
 | Baseline：Random / Rule-based / Single-step VLM / Multi-step VLM / Closed-loop | ✅ 已实现 |
-| 测试（单元 / 集成 / 端到端）与 CI | ✅ 172 个测试通过，GitHub Actions 双平台 |
-| **Benchmark Dataset（正式资产集）** | ⏳ **待下载后登记**（仓库内仅有可重建的 demo 资产） |
+| 测试（单元 / 集成 / 端到端）与 CI | ✅ 206 个测试通过，GitHub Actions 双平台 |
+| **生产任务集（P01–P16 / G01–G05）** | ✅ 21 个复合任务 + 16 个生产资产 + 隐藏故障变体（[task_matrix.md](task_matrix.md)） |
+| **Benchmark Dataset（外部真实资产集）** | ⏳ **待下载后登记**（仓库内仅有可重建的合成生产资产） |
 | 真实资产的人工 GT 标注 | ⏳ 待数据集到位后进行 |
 | Novel Lighting 的大规模 LPIPS 评测 | ⏳ 需要 `[lpips]` 依赖（torch），当前 CI 不安装 |
 | 综合评分的正式权重 | ⏳ provisional，需由实验确定后发布 |
@@ -47,6 +48,7 @@
 | §3 Editing | `evaluators/gaussian/selection.py`（GeometryEdit / EditingSafety）、`evaluators/material/edit.py`（MaterialEdit） |
 | §4 Reconstruction | `evaluators/material/edit.py`、`evaluators/rendering/quality.py` |
 | §5 Autonomous | `evaluators/autonomous/tasks.py` |
+| 生产任务 P01–P16 / G01–G05 | `docs/task_matrix.md`、`evaluators/production/` |
 | §6 统一指标 | `evaluators/metrics.py` |
 | §7 Agent Replay | `replay/` |
 | §8 数据集 | `benchmark/datasets/`、`datasets/loader.py` |

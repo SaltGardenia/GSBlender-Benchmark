@@ -3,7 +3,7 @@
 示例::
 
     python scripts/run_benchmark.py --config configs/benchmark/demo.yaml --report
-    python scripts/run_benchmark.py --tasks benchmark/tasks/editing --agent rule-based
+    python scripts/run_benchmark.py --tasks benchmark/tasks/structured --agent rule-based
     python scripts/run_benchmark.py --split test --agent configs/agents/random.yaml --report
 """
 

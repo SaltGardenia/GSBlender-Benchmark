@@ -474,10 +474,12 @@ class BenchmarkRunner:
             log.debug(failure["traceback"])
         else:
             # Agent 正常结束。会话里出现工具/渲染失败时标记 partial（不阻断评测），
-            # 由各 Evaluator 自行判断是否影响任务完成。
-            if any(not c.ok for c in session.calls):
+            # 由各 Evaluator 自行判断是否影响任务完成。空选区属于可预期的探测结果
+            # （例如随机 baseline 在阈值筛选后继续编辑），不计入失败。
+            unexpected = [c for c in session.calls if not c.ok and c.result.error_type != "EmptySelectionError"]
+            if unexpected:
                 outcome.status = "partial"
-                outcome.error = f"{sum(1 for c in session.calls if not c.ok)} tool call(s) failed"
+                outcome.error = f"{len(unexpected)} tool call(s) failed"
         finally:
             try:
                 record = session.finish(final_output, failure=failure)

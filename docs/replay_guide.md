@@ -32,7 +32,7 @@
 4. 重放结束后用 GT 重新评测，并与原结果逐指标比较。
 
 ```bash
-gsbench replay runs/run-xxx/traces/editing_material_handle_001.json --report out/replay.md
+gsbench replay runs/run-xxx/traces/p08_region_material_swap.json --report out/replay.md
 ```
 
 输出示例（`docs` 中的真实 demo 结果）：

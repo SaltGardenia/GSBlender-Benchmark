@@ -16,6 +16,16 @@ from .metrics import CATEGORIES, ScoreBoard, compute_scores
 __all__ = ["ReportGenerator", "build_report_payload", "render_markdown", "write_csv", "export_summary_blurb"]
 
 
+def _pass_threshold(outcomes: list[Any]) -> float | None:
+    """任务通过阈值：全部任务一致时返回该值，否则返回 None（逐任务不同）。"""
+    thresholds = {
+        float(getattr(o.task, "evaluation", None).pass_threshold)
+        for o in outcomes
+        if getattr(o, "task", None) is not None and getattr(o.task, "evaluation", None) is not None
+    }
+    return thresholds.pop() if len(thresholds) == 1 else None
+
+
 def _outcome_dict(outcome: Any) -> dict[str, Any]:
     if hasattr(outcome, "to_dict"):
         return outcome.to_dict()
@@ -69,6 +79,7 @@ def build_report_payload(
             "failed": len(failures),
             "skipped": len(skipped),
             "task_completion_rate": (sum(1 for t in tasks if t.get("completed")) / len(tasks)) if tasks else 0.0,
+            "pass_threshold": _pass_threshold(outcomes),
         },
         "by_category": {c: board.categories[c].to_dict() for c in CATEGORIES},
         "by_difficulty": board.by_difficulty,
@@ -190,9 +201,29 @@ def render_markdown(payload: dict[str, Any]) -> str:
         )
     lines += [
         "",
-        f"任务完成率 **{totals['task_completion_rate']:.1%}** "
-        f"({totals['completed']}/{totals['tasks']})，失败 {totals['failed']}，跳过 {totals['skipped']}。",
+        f"任务通过率 **{totals['task_completion_rate']:.1%}** "
+        f"({totals['completed']}/{totals['tasks']}，阈值 {_fmt(totals.get('pass_threshold'))})，"
+        f"已评测 {totals['done']}，失败 {totals['failed']}，跳过 {totals['skipped']}。",
         "",
+    ]
+    dimensions = board.get("dimensions") or {}
+    if dimensions:
+        lines += [
+            "## 生产验收五维 + 两个贯穿维度",
+            "",
+            "维度只统计「任务确实要求了该维度」的结果；硬性门槛未通过的任务不会因此抬高分。",
+            "",
+            "| 维度 | 均值 | 任务数 | 标准差 | 95% CI |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for name, stats in dimensions.items():
+            if not stats or stats.get("mean") is None:
+                lines.append(f"| {name} | – | 0 | – | – |")
+                continue
+            ci = "–" if stats.get("ci_low") is None else f"[{stats['ci_low']:.3f}, {stats['ci_high']:.3f}]"
+            lines.append(f"| {name} | {_fmt(stats.get('mean'))} | {stats.get('n')} | {_fmt(stats.get('std'))} | {ci} |")
+        lines.append("")
+    lines += [
         "## 关键指标",
         "",
         "以下为各类别下主指标与关键指标的均值（已忽略不适用项）：",

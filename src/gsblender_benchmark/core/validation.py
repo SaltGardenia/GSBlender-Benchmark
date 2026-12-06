@@ -23,6 +23,7 @@ from .task import (
     Difficulty,
     EvaluationMode,
     Representation,
+    Variant,
 )
 
 __all__ = [
@@ -85,6 +86,19 @@ def _walk_keys(obj: Any, prefix: str = "") -> list[tuple[str, str]]:
     return out
 
 
+def _maps_to_current_value(field: str, value: Any) -> bool:
+    try:
+        if field == "category":
+            Category(value)
+        elif field == "difficulty":
+            Difficulty(value)
+        else:
+            Variant(value)
+    except ValueError:
+        return False
+    return True
+
+
 class TaskValidator:
     """任务校验器。
 
@@ -115,6 +129,10 @@ class TaskValidator:
             errors = []
             for err in sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path)):
                 location = "/".join(str(p) for p in err.absolute_path) or "<root>"
+                if err.validator == "enum" and location in ("category", "difficulty", "variant"):
+                    # 旧值到新值的映射由各枚举类负责（见 core/task.py）；仅放行确实可以映射的值。
+                    if _maps_to_current_value(location, err.instance):
+                        continue
                 errors.append(f"{location}: {err.message}")
             return errors
         return self._validate_schema_builtin(data)
@@ -139,6 +157,8 @@ class TaskValidator:
             errors.append(f"difficulty '{data['difficulty']}' not in {[d.value for d in Difficulty]}")
         if "evaluation_mode" in data and data["evaluation_mode"] not in {m.value for m in EvaluationMode}:
             errors.append(f"evaluation_mode '{data['evaluation_mode']}' not in {[m.value for m in EvaluationMode]}")
+        if "variant" in data and data["variant"] not in {v.value for v in Variant}:
+            errors.append(f"variant '{data['variant']}' not in {[v.value for v in Variant]}")
         inp = data["input"]
         if not isinstance(inp, dict):
             errors.append("input must be an object")
@@ -188,12 +208,18 @@ class TaskValidator:
         if not errors:
             if not data.get("ground_truth"):
                 warnings.append("task has no ground_truth; evaluators relying on GT will be skipped")
-            if data["category"] in {Category.UNDERSTANDING.value} and not (
-                data.get("constraints") or {}
-            ).get("read_only", False):
-                warnings.append("understanding task without constraints.read_only=true")
-            if (data.get("evaluation") or {}).get("primary_metric") == "score" and not data["category"] == Category.AUTONOMOUS.value:
+            constraints = data.get("constraints") or {}
+            if constraints.get("read_only", False) and not constraints.get("allowed_tools"):
+                warnings.append("read_only task without allowed_tools list")
+            # 生产任务必须是复合任务：K 次工具调用之内无法完成（开发清单 §一 核心思路）。
+            min_calls = (data.get("ground_truth") or {}).get("min_tool_calls")
+            if isinstance(min_calls, int) and min_calls < 2:
+                errors.append("ground_truth.min_tool_calls must be >= 2: production tasks are composite by definition")
+            evaluation = data.get("evaluation") or {}
+            if evaluation.get("primary_metric") == "score":
                 warnings.append("evaluation.primary_metric defaults to 'score'; set an explicit metric name")
+            if not data.get("spec_id"):
+                warnings.append("task has no spec_id (P01–P16 / G01–G05); it will not appear in the task matrix")
         return ValidationResult(
             task_id=data.get("task_id") or task_id_hint,
             valid=not errors,
