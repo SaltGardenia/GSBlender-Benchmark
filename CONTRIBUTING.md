@@ -14,7 +14,7 @@
 pip install -e ".[dev]"
 python -m ruff check src tests scripts examples
 python -m pytest -q
-python scripts/generate_demo_data.py && python scripts/validate_dataset.py
+python scripts/generate_production_data.py --scan && python scripts/validate_dataset.py && python scripts/validate_dataset.py
 ```
 
 ## 可以贡献什么

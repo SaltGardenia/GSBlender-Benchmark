@@ -15,15 +15,17 @@ GSBlender-Benchmark/
 │   │   ├── render.py         # 确定性 numpy 渲染器 + GSBlender 后端封装
 │   │   ├── runner.py         # BenchmarkRunner：单任务/任务集/完整、超时、隔离、续跑
 │   │   ├── registry.py       # Agent / Evaluator / Renderer / Dataset 注册表
-│   │   └── demo_assets.py    # 仓库内可重建的 demo 资产
+│   │   ├── production_assets.py  # 生产资产（P01–P16 / G01–G05）的确定性生成器 + GT
+│   │   └── reference.py      # P15 参考设计图渲染
 │   ├── agents/               # BenchmarkAgent 接口、适配器、Baseline
-│   ├── evaluators/           # 统一指标 + 四类 Evaluator
+│   ├── evaluators/           # 统一指标 + 通用 Evaluator + production/（生产任务）
 │   │   ├── metrics.py
 │   │   ├── gaussian/         # 选择 / 属性 / 几何 / 安全
 │   │   ├── region/           # 边界 / 多视角一致性 / 邻接
 │   │   ├── material/         # 编辑 / 重建 / 边界 / 物理一致性 / 光照解耦
 │   │   ├── rendering/        # 外观质量 / 新光照 / 新视角 / 对照实验
-│   │   └── autonomous/       # 任务完成 / 主动感知 / 闭环 / 恢复 / 效率
+│   │   ├── autonomous/       # 任务完成 / 主动感知 / 闭环 / 恢复 / 效率
+│   │   └── production/       # 组件分解 / 修复 / 轻量化 / 材料 / 场景 / 交付 / 动画 / 版本 / Grand Challenge
 │   ├── replay/               # ReplayTrace、Recorder、Engine、对比
 │   ├── reports/              # 指标聚合、报告生成、可视化、Leaderboard
 │   ├── datasets/             # 清单、划分、加载、GT 质检
@@ -32,7 +34,7 @@ GSBlender-Benchmark/
 │   ├── cli.py                # gsbench
 │   └── utils.py
 ├── benchmark/
-│   ├── tasks/{understanding,editing,reconstruction,autonomous}/*.json
+│   ├── tasks/{structured,repair,optimization,material,scene,engineering,creation,grand_challenge}/*.json
 │   └── datasets/             # 占位 + 清单 + 划分 + 资产库（资产不入库）
 ├── configs/{benchmark,agents,renderers}/
 ├── scripts/                  # run_benchmark / evaluate_results / replay_trace / generate_report ...
@@ -96,5 +98,5 @@ Evaluator 拿到的是任务（含 GT）、会话记录与最终资产，全部�
 **5. 分数可比性**
 
 - Task 带 `version`，Benchmark / 数据集带版本；Leaderboard 以版本为键分榜；
-- 四类分数 `S_total = w_u S_u + w_e S_e + w_p S_p + w_a S_a`，权重来源标记为`provisional`；
+- 生产八类分数 `S_total = Σ w_c S_c / Σ w_c`，外加五维验收与两个贯穿维度；权重来源标记为`provisional`；
 - Appearance Quality / Material Accuracy / Physical Consistency 在报告里分列，不合并。

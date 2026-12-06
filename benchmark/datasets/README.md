@@ -34,7 +34,7 @@ Agent 可见的语义标签使用不带后缀的 ``region_ids`` + ``region_names
 
 1. 把资产放进上面的目录（或任意路径）；
 2. 在 ``asset_library.json`` 里登记 ``{"asset_id": ..., "path": "...", "representation": "3DGS"}``；
-   若放在约定目录，也可以直接运行 ``python scripts/generate_demo_data.py --scan`` 自动登记；
+   若放在约定目录，也可以直接运行 ``python scripts/generate_production_data.py --scan`` 自动登记；
 3. 运行 ``python scripts/validate_dataset.py`` 检查资产与 GT 标注质量；
 4. 运行 ``python scripts/run_benchmark.py --split test --agent configs/agents/rule_based.yaml``。
 """

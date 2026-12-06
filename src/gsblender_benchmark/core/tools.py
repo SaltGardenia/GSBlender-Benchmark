@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from .gaussian import LEGEND_ARRAYS, is_legend_key
-from .session import ToolContext, ToolError, ToolResult, ToolSpec
+from .session import EmptySelectionError, ToolContext, ToolError, ToolResult, ToolSpec
 
 __all__ = [
     "TOOL_REGISTRY",
@@ -342,7 +342,9 @@ def get_selection_info(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         "fraction": float(idx.size) / max(ctx.asset.count, 1),
         "bounds_min": xyz.min(axis=0).tolist() if idx.size else [0, 0, 0],
         "bounds_max": xyz.max(axis=0).tolist() if idx.size else [0, 0, 0],
-        "indices": idx[:64].tolist(),
+        # 完整选择用于评测；预览只回传前若干个下标，避免超大数组塞进工具日志
+        "indices": idx.tolist() if idx.size <= 4096 else idx[:4096].tolist(),
+        "indices_truncated": bool(idx.size > 4096),
     }
     return out
 
@@ -371,7 +373,7 @@ def get_selection_info(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
 def set_material(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     idx = ctx.ensure_selection(args)
     if idx.size == 0:
-        raise ToolError("empty selection")
+        raise EmptySelectionError("empty selection")
     if not any(k in args for k in ("albedo", "roughness", "metallic")):
         raise ToolError("nothing to set: provide albedo, roughness and/or metallic")
     touched = {}
@@ -629,7 +631,7 @@ def scale_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 def delete_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     idx = ctx.ensure_selection(args)
     if idx.size == 0:
-        raise ToolError("empty selection")
+        raise EmptySelectionError("empty selection")
     if idx.size >= ctx.session.asset.count:
         raise ToolError("refusing to delete the whole asset")
     asset = ctx.session.asset
@@ -717,13 +719,15 @@ def rollback(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
 @register_tool(
     "render_view",
-    "Render the current asset from a camera (and optionally under a given lighting) and return the image.",
+    "Render the current asset from a camera (and optionally under a given lighting) and return the image. "
+    "Pass save_as='<deliverable name>' to keep the render as a deliverable artifact.",
     {
         "type": "object",
         "properties": {
             "camera": {"type": "object"},
             "lighting": {"type": "object"},
             "render_settings": {"type": "object"},
+            "save_as": {"type": "string"},
         },
     },
     category="observation",
@@ -735,6 +739,13 @@ def render_view(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
         lighting=args.get("lighting") or {},
         render_settings=args.get("render_settings") or {},
     )
+    # 交付渲染（主视觉图 / 细节图 / 变体预览）：登记为会话产物，评测器按 name 找回图像。
+    # 没有运行时目录时不落盘，避免 read_only 场景写文件。
+    label = args.get("save_as")
+    if label and obs.image is not None and getattr(ctx.session, "artifact_dir", None) is not None:
+        artifact = ctx.session._save_artifact(f"deliverable_{str(label).replace('/', '_')}.npy", np.asarray(obs.image))
+        artifact["kind"] = "deliverable"
+        obs.artifact = artifact
     ctx.last_observation = obs
     # 图像通过 Observation.images 交给多模态 Agent；工具返回值里只放形状，
     # 避免把整张图塞进工具调用日志/轨迹。
@@ -852,13 +863,18 @@ def _evaluate_conditions(ctx: ToolContext, conditions: dict[str, Any]) -> np.nda
     return mask
 
 
+#: 工具返回值里最多回传多少个下标（会话内部保留完整选择；这只是给 Agent 看的摘要）。
+MAX_INDEX_PREVIEW = 64
+
+
 def _select(ctx: ToolContext, mask: np.ndarray, detail: dict[str, Any]) -> dict[str, Any]:
     indices = np.flatnonzero(np.asarray(mask, dtype=bool))
     ctx.set_selection(indices)
     return {
         "selected": int(indices.size),
         "fraction": float(indices.size) / max(ctx.asset.count, 1),
-        "indices": indices[:64].tolist(),
+        "indices": indices[:MAX_INDEX_PREVIEW].tolist(),
+        "indices_truncated": bool(indices.size > MAX_INDEX_PREVIEW),
         "detail": detail,
     }
 

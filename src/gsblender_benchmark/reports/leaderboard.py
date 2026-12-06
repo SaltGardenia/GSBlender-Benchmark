@@ -33,7 +33,23 @@ __all__ = [
 ]
 
 #: 五个独立榜单（开发清单 §9.2）。
-BOARDS = ("understanding", "editing", "reconstruction", "autonomous", "efficiency")
+#: 榜单：八大生产类别各一榜 + 五维验收 + 效率。维度榜用 ``dimensions.<name>`` 形式索引。
+BOARDS = (
+    "structured",
+    "repair",
+    "optimization",
+    "material",
+    "scene",
+    "engineering",
+    "creation",
+    "grand_challenge",
+    "dimensions.structural_quality",
+    "dimensions.visual_quality",
+    "dimensions.physical_quality",
+    "dimensions.editability",
+    "dimensions.production_quality",
+    "efficiency",
+)
 
 REQUIRED_SUBMISSION_FIELDS = (
     "benchmark_version",
@@ -124,7 +140,12 @@ class LeaderboardEntry:
             visibility=visibility,
             tasks=int(payload.get("totals", {}).get("tasks") or 0),
             completion_rate=float(payload.get("totals", {}).get("task_completion_rate") or 0.0),
-            extra={"hardware": payload["environment"].get("gpu"), "source_run": payload.get("run_id")},
+            extra={
+                "hardware": payload["environment"].get("gpu"),
+                "source_run": payload.get("run_id"),
+                # 五维验收 + 两个贯穿维度随提交一起保存，供维度榜使用
+                "dimensions": dict((payload.get("scoreboard") or {}).get("dimensions") or {}),
+            },
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -167,6 +188,25 @@ class LeaderboardEntry:
             completion_rate=float(data.get("completion_rate", 0.0)),
             extra={k: v for k, v in data.items() if k not in known},
         )
+
+
+def _board_score(entry: LeaderboardEntry, board: str) -> float | None:
+    """榜单分数：类别榜直接取 ``scores[category]``，维度榜取 ``extra["dimensions"]``。"""
+    if board.startswith("dimensions."):
+        return _board_score_of({"dimensions": (entry.extra or {}).get("dimensions")}, board)
+    value = entry.scores.get(board)
+    return None if value is None else float(value)
+
+
+def _board_score_of(row: dict[str, Any], board: str) -> float | None:
+    if board.startswith("dimensions."):
+        dims = row.get("dimensions") or {}
+        value = dims.get(board.split(".", 1)[1])
+        if isinstance(value, dict):
+            value = value.get("mean")
+        return None if value is None else float(value)
+    value = (row.get("scores") or {}).get(board)
+    return None if value is None else float(value)
 
 
 class Leaderboard:
@@ -228,8 +268,8 @@ class Leaderboard:
                 out[board] = [{"rank": i + 1, **e.to_dict()} for i, e in enumerate(ranked)]
             else:
                 ranked = sorted(
-                    [e for e in entries if e.scores.get(board) is not None],
-                    key=lambda e: -(e.scores.get(board) or 0.0),
+                    [e for e in entries if _board_score(e, board) is not None],
+                    key=lambda e: -(_board_score(e, board) or 0.0),
                 )
                 out[board] = [{"rank": i + 1, **e.to_dict()} for i, e in enumerate(ranked)]
         return out
@@ -244,10 +284,19 @@ class Leaderboard:
             "",
         ]
         titles = {
-            "understanding": "Understanding",
-            "editing": "Editing",
-            "reconstruction": "Physical Reconstruction",
-            "autonomous": "Autonomous Operation",
+            "structured": "Structured（P01–P03）",
+            "repair": "Repair（P04–P05）",
+            "optimization": "Optimization（P06）",
+            "material": "Material（P07–P10）",
+            "scene": "Scene（P11–P12）",
+            "engineering": "Engineering（P13/P16）",
+            "creation": "Creation（P14–P15）",
+            "grand_challenge": "Grand Challenge（G01–G05）",
+            "dimensions.structural_quality": "Dimension · Structural Quality",
+            "dimensions.visual_quality": "Dimension · Visual Quality",
+            "dimensions.physical_quality": "Dimension · Physical Quality",
+            "dimensions.editability": "Dimension · Editability",
+            "dimensions.production_quality": "Dimension · Production Quality",
             "efficiency": "Efficiency",
         }
         for board, rows in boards.items():
@@ -258,7 +307,7 @@ class Leaderboard:
             else:
                 lines += ["| # | agent | model | score | framework | Blender | Renderer | GPU |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
                 lines += [
-                    f"| {r['rank']} | {r['agent_name']} | {r['model'] or '–'} | {(r['scores'].get(board) or 0):.4f} | "
+                    f"| {r['rank']} | {r['agent_name']} | {r['model'] or '–'} | {(_board_score_of(r, board) or 0):.4f} | "
                     f"{r['framework'] or '–'} | {r['environment'].get('blender') or '–'} | {r['environment'].get('renderer') or '–'} | "
                     f"{r['environment'].get('gpu') or '–'} |"
                     for r in rows

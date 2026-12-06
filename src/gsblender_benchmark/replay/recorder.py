@@ -166,15 +166,23 @@ class TraceRecorder:
         )
 
     def record_observation(self, obs: Observation) -> ReplayEvent:
-        """观察事件只由渲染工具触发；会话内自动生成的上下文/验证观察不单独记事件。"""
+        """观察事件只由渲染工具触发；会话内自动生成的上下文/验证观察不单独记事件。
+
+        渲染工具（``render_view`` / ``observe``）的事件已经在 ``record_tool_call`` 里
+        以同一 step 记过，这里必须跳过，否则时间线会多出一条重复观察。
+        """
         if not obs.rendered:
+            return None  # type: ignore[return-value]
+        if obs.tool in OBSERVATION_TOOLS:
             return None  # type: ignore[return-value]
         return self._add_observation(obs)
 
     def _add_observation(self, obs: Observation) -> ReplayEvent:
         return self._add(
             type="observation",
-            step=self._current_step(tool=obs.tool, version=obs.state_version),
+            # 会话在构造 Observation 之前通过 next_observation_step() 预留了步骤号，
+            # 用它保证「工具调用」与「观察」在时间线上是同一步。
+            step=self._observation_step or self._next_step(),
             tool=obs.tool,
             camera_pose=_public_dict(obs.camera),
             lighting=_public_dict(obs.lighting),

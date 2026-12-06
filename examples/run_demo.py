@@ -1,4 +1,4 @@
-"""端到端 Demo：生成 demo 数据 → 跑两个 baseline → 出报告 → Exact Replay 校验。
+"""端到端 Demo：生成生产资产 → 跑两个 baseline → 出报告 → Exact Replay 校验。
 
 这是 ``docs/quickstart.md`` 里那条命令的实现，也用于 CI 的 e2e 测试。
 
@@ -29,12 +29,14 @@ from gsblender_benchmark.utils import load_json  # noqa: E402
 
 
 def ensure_demo_data(root: Path) -> None:
+    """生成 21 个生产任务用到的合成资产（P01–P16 / G01–G05 + 隐藏故障变体 + 参考图）。"""
     sys.path.insert(0, str(root / "scripts"))
-    from generate_demo_data import generate  # type: ignore
+    from generate_production_data import generate, scan  # type: ignore
 
-    target = root / "benchmark/datasets/synthetic/3dgs/demo_vase/asset.npz"
+    target = root / "benchmark/datasets/synthetic/3dgs/prod_drill/asset.npz"
     if not target.is_file():
         generate(root)
+        scan(root)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
 
     results = {}
     for name, factory in (("rule-based", RuleBasedAgent), ("random", lambda: RandomAgent(seed=0))):
-        cfg = RunConfig(mode="set", output_dir=args.output_dir, run_name=f"demo-{name}", resume=False, task_timeout_s=60)
+        # 生产任务是复合任务（每项都需要多次观察/改写），超时给到 300s；
+        # 无 GPU 时 numpy 渲染器足够跑完 21 个任务。
+        cfg = RunConfig(mode="full", split="test", output_dir=args.output_dir, run_name=f"demo-{name}", resume=False, task_timeout_s=300)
         runner = BenchmarkRunner(factory, cfg)
         outcomes = runner.run()
         paths = ReportGenerator(args.report_dir).generate(

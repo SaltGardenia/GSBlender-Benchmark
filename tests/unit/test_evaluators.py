@@ -332,9 +332,9 @@ def test_lighting_disentanglement():
 
 
 def test_novel_lighting_compares_renderer_output():
-    from gsblender_benchmark.core.demo_assets import make_vase_asset
+    from gsblender_benchmark.core.production_assets import build_asset
 
-    asset = make_vase_asset(n_body=200, n_handle=60, seed=1)
+    asset = build_asset("prod_drill")
     gt_asset = GaussianAsset(
         {**{k: v for k, v in asset._arrays.items() if not k.endswith("_gt")},
          **{k.replace("_gt", ""): v for k, v in asset._arrays.items() if k.endswith("_gt") and k.split("_gt")[0] in ("albedo", "roughness", "metallic", "normal")}}

@@ -15,8 +15,10 @@ htmlcov/
 
 # Benchmark 运行产物（结果、报告、轨迹、快照）
 /runs/
+/runs_demo/
 /results/
 /reports/
+/reports_demo/
 /traces/
 *.blend1
 

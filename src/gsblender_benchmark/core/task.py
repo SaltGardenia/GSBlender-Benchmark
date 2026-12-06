@@ -35,6 +35,8 @@ __all__ = [
     "AgentTaskView",
     "LATENT_GT_KEYS",
     "TASK_ID_RE",
+    "Variant",
+    "PRODUCTION_DIMENSIONS",
 ]
 
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{2,127}$")
@@ -80,20 +82,86 @@ class Representation(str, Enum):
 
 
 class Difficulty(str, Enum):
-    EASY = "easy"
-    MEDIUM = "medium"
-    HARD = "hard"
+    """生产级难度：``A`` = Advanced，``S`` = Specialist（旗舰级，需要多模块联合推理）。
+
+    旧版 ``easy``/``medium``/``hard`` 仍然接受并映射到 ``A``/``A``/``S``，
+    保证第三方任务文件不会因为升级直接加载失败。
+    """
+
+    ADVANCED = "A"
+    SPECIALIST = "S"
+
+    @classmethod
+    def _missing_(cls, value: Any) -> Difficulty | None:
+        legacy = {"easy": cls.ADVANCED, "medium": cls.ADVANCED, "hard": cls.SPECIALIST}
+        return legacy.get(str(value).lower())
 
 
 class Category(str, Enum):
-    UNDERSTANDING = "understanding"
-    EDITING = "editing"
-    RECONSTRUCTION = "reconstruction"
-    AUTONOMOUS = "autonomous"
+    """生产任务的六大类别 + Grand Challenge。
+
+    任务矩阵（GSBlender Production Benchmark）::
+
+        structured      P01 组件分解 / P02 可编辑性改造 / P03 装配关系与爆炸图
+        repair          P04 扫描缺陷修复 / P05 多视角完整性修复
+        optimization    P06 Gaussian 轻量化
+        material        P07 多材料 PBR 重建 / P08 区域材料替换 / P09 反射异常修复 / P10 跨资产材料统一
+        scene           P11 电商场景制作 / P12 多环境适配
+        engineering     P13 多平台交付 / P16 多版本资产管理
+        creation        P14 产品动画 / P15 参考设计图外观改造
+        grand_challenge G01–G05 长流程复合任务
+    """
+
+    STRUCTURED = "structured"
+    REPAIR = "repair"
+    OPTIMIZATION = "optimization"
+    MATERIAL = "material"
+    SCENE = "scene"
+    ENGINEERING = "engineering"
+    CREATION = "creation"
+    GRAND_CHALLENGE = "grand_challenge"
 
     @property
     def package(self) -> str:
         return self.value
+
+    @classmethod
+    def _missing_(cls, value: Any) -> Category | None:
+        """旧版四类映射到生产类别，便于旧任务文件继续加载。"""
+        legacy = {
+            "understanding": cls.STRUCTURED,
+            "editing": cls.MATERIAL,
+            "reconstruction": cls.MATERIAL,
+            "autonomous": cls.GRAND_CHALLENGE,
+        }
+        return legacy.get(str(value).lower())
+
+
+class Variant(str, Enum):
+    """隐藏故障变体（开发清单 §十一）：同一任务在多种不确定性下重复评测。"""
+
+    CLEAN = "clean"
+    NOISY = "noisy"
+    INCOMPLETE = "incomplete"
+    AMBIGUOUS = "ambiguous"
+    CORRUPTED = "corrupted"
+    ADVERSARIAL = "adversarial"
+
+    @classmethod
+    def _missing_(cls, value: Any) -> Variant | None:
+        return cls.CLEAN if value is None else None
+
+
+#: 五维验收 + 两个贯穿所有任务的维度（开发清单 §八）。
+PRODUCTION_DIMENSIONS = (
+    "structural_quality",
+    "visual_quality",
+    "physical_quality",
+    "editability",
+    "production_quality",
+    "modification_scope_accuracy",
+    "recovery_reproducibility",
+)
 
 
 def _coerce_jsonable(value: Any) -> Any:
@@ -111,15 +179,17 @@ def _coerce_jsonable(value: Any) -> Any:
 
 @dataclass
 class TaskInput:
-    """Agent 可见的输入：自然语言指令、参考图像、相机、光照等。
+    """Agent 可见的输入：自然语言指令、参考图像、相机、光照与交付物清单。
 
     这里是唯一会被传给 Agent 的数据来源，因此严禁放入任何 GT 字段。
+    ``deliverables`` 只描述「要交什么」，不包含任何正确数值。
     """
 
     instruction: str
     images: list[str] = field(default_factory=list)
     camera: dict[str, Any] = field(default_factory=dict)
     lighting: dict[str, Any] = field(default_factory=dict)
+    deliverables: list[Any] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -130,6 +200,8 @@ class TaskInput:
             out["camera"] = copy.deepcopy(self.camera)
         if self.lighting:
             out["lighting"] = copy.deepcopy(self.lighting)
+        if self.deliverables:
+            out["deliverables"] = copy.deepcopy(self.deliverables)
         out.update(copy.deepcopy(self.extra))
         return _coerce_jsonable(out)
 
@@ -141,11 +213,13 @@ class TaskInput:
         images = unknown.pop("images", []) or []
         camera = unknown.pop("camera", {}) or {}
         lighting = unknown.pop("lighting", {}) or {}
+        deliverables = unknown.pop("deliverables", []) or []
         return cls(
             instruction=instruction,
             images=list(images),
             camera=dict(camera),
             lighting=dict(lighting),
+            deliverables=list(deliverables),
             extra=unknown,
         )
 
@@ -279,11 +353,15 @@ class BenchmarkTask:
     constraints: Constraints = field(default_factory=Constraints)
     expected_output: dict[str, Any] = field(default_factory=dict)
     seed: int = 0
-    difficulty: Difficulty = Difficulty.EASY
+    difficulty: Difficulty = Difficulty.ADVANCED
     weight: float = 1.0
     version: str = "1.0.0"
     evaluation_mode: EvaluationMode = EvaluationMode.AGENT
     tags: list[str] = field(default_factory=list)
+    #: 故障变体：clean / noisy / incomplete / ambiguous / corrupted / adversarial
+    variant: Variant = Variant.CLEAN
+    #: 任务矩阵编号（P01–P16 / G01–G05），同一编号的多个实例共享指令与交付物
+    spec_id: str | None = None
     source_path: str | None = None
     #: YAML/JSON 中的扩展字段（原样保留，便于第三方扩展任务格式）
     extra: dict[str, Any] = field(default_factory=dict)
@@ -318,6 +396,8 @@ class BenchmarkTask:
             seed=self.seed,
             difficulty=self.difficulty.value,
             evaluation_mode=self.evaluation_mode.value,
+            variant=self.variant.value,
+            spec_id=self.spec_id,
         )
 
     def non_target_view(self) -> dict[str, Any]:
@@ -335,6 +415,8 @@ class BenchmarkTask:
             "asset_id": self.asset_id,
             "representation": self.representation.value,
             "difficulty": self.difficulty.value,
+            "variant": self.variant.value,
+            "spec_id": self.spec_id,
             "weight": self.weight,
             "version": self.version,
             "evaluation_mode": self.evaluation_mode.value,
@@ -365,7 +447,7 @@ class BenchmarkTask:
         known = {
             "task_id", "category", "asset_id", "representation", "input", "evaluation", "ground_truth",
             "constraints", "expected_output", "seed", "difficulty", "weight", "version", "evaluation_mode",
-            "tags", "$schema",
+            "tags", "variant", "spec_id", "$schema",
         }
         return cls(
             task_id=str(merged["task_id"]),
@@ -378,11 +460,13 @@ class BenchmarkTask:
             constraints=Constraints.from_dict(merged.get("constraints")),
             expected_output=dict(merged.get("expected_output") or {}),
             seed=int(merged.get("seed", defaults.get("seed", 0))),
-            difficulty=Difficulty(str(merged.get("difficulty", "easy")).lower()),
+            difficulty=Difficulty(str(merged.get("difficulty", "A"))),
             weight=float(merged.get("weight", 1.0)),
             version=str(merged.get("version", "1.0.0")),
             evaluation_mode=EvaluationMode(str(merged.get("evaluation_mode", "agent")).lower()),
             tags=list(merged.get("tags") or []),
+            variant=Variant(str(merged.get("variant", "clean")).lower()),
+            spec_id=merged.get("spec_id"),
             source_path=source_path,
             extra={k: v for k, v in merged.items() if k not in known},
         )
@@ -393,7 +477,9 @@ class BenchmarkTask:
         if isinstance(self.representation, str):
             self.representation = Representation(self.representation)
         if isinstance(self.difficulty, str):
-            self.difficulty = Difficulty(self.difficulty.lower())
+            self.difficulty = Difficulty(self.difficulty)
+        if isinstance(self.variant, str):
+            self.variant = Variant(self.variant.lower())
         if isinstance(self.evaluation_mode, str):
             self.evaluation_mode = EvaluationMode(self.evaluation_mode.lower())
         if self.weight < 0:
@@ -419,6 +505,8 @@ class AgentTaskView:
     seed: int
     difficulty: str
     evaluation_mode: str
+    variant: str = Variant.CLEAN.value
+    spec_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -433,6 +521,8 @@ class AgentTaskView:
             "seed": self.seed,
             "difficulty": self.difficulty,
             "evaluation_mode": self.evaluation_mode,
+            "variant": self.variant,
+            "spec_id": self.spec_id,
         }
 
 

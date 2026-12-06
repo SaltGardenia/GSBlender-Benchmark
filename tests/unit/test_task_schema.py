@@ -19,7 +19,7 @@ from tests.helpers.gt_isolation import assert_no_ground_truth
 
 BASE = {
     "task_id": "unit_understanding_001",
-    "category": "understanding",
+    "category": "structured",
     "asset_id": "demo_vase",
     "representation": "3DGS",
     "input": {"instruction": "find the handle"},
@@ -63,6 +63,34 @@ def test_unknown_category_fails():
     assert not result.valid
 
 
+def test_legacy_category_and_difficulty_are_mapped():
+    """旧版四类 / easy-medium-hard 仍能加载，但映射到生产类别与 A/S 难度。"""
+    task = BenchmarkTask.from_dict({**BASE, "category": "understanding", "difficulty": "hard"})
+    assert task.category is Category.STRUCTURED
+    assert task.difficulty.value == "S"
+    assert TaskValidator().validate({**BASE, "difficulty": "easy"}).valid
+
+
+def test_production_variant_and_spec_id_roundtrip():
+    task = BenchmarkTask.from_dict({**BASE, "variant": "noisy", "spec_id": "P04", "difficulty": "S"})
+    payload = task.to_dict()
+    assert payload["variant"] == "noisy"
+    assert payload["spec_id"] == "P04"
+    assert payload["difficulty"] == "S"
+    assert BenchmarkTask.from_dict(payload).variant.value == "noisy"
+    assert task.agent_view().to_dict()["variant"] == "noisy"
+    with pytest.raises(ValueError):
+        BenchmarkTask.from_dict({**BASE, "variant": "sprinkles"})
+
+
+def test_min_tool_calls_enforces_composite_tasks():
+    """生产任务不能一次工具调用完成：min_tool_calls < 2 直接判非法。"""
+    data = {**BASE, "ground_truth": {"region_keys": ["handle"], "min_tool_calls": 1}}
+    assert not TaskValidator().validate(data).valid
+    data["ground_truth"]["min_tool_calls"] = 3
+    assert TaskValidator().validate(data).valid
+
+
 def test_ground_truth_leak_in_input_is_rejected():
     leaky = {**BASE, "input": {**BASE["input"], "albedo": [1, 0, 0]}}
     result = TaskValidator().validate(leaky)
@@ -96,7 +124,7 @@ def test_load_task_and_fingerprint(tmp_path: Path):
     path = _write(tmp_path, BASE)
     task = load_task(path)
     assert task.task_id == BASE["task_id"]
-    assert task.category is Category.UNDERSTANDING
+    assert task.category is Category.STRUCTURED
     assert task.constraints.read_only is True
     assert task.fingerprint == load_task(path).fingerprint
     changed = {**BASE, "input": {**BASE["input"], "instruction": "different"}}
@@ -143,7 +171,7 @@ def test_multiple_tasks_share_asset():
 def test_weight_and_difficulty_validation():
     task = BenchmarkTask.from_dict({**BASE, "weight": 2.5, "difficulty": "hard"})
     assert task.weight == 2.5
-    assert task.difficulty.value == "hard"
+    assert task.difficulty.value == "S"
     with pytest.raises(ValueError):
         BenchmarkTask.from_dict({**BASE, "weight": -1})
 
@@ -184,5 +212,5 @@ def test_repo_tasks_are_all_valid():
 
     dataset = Dataset.load(root=Path(__file__).resolve().parents[2])
     assert not dataset.task_errors
-    assert len(dataset.tasks) >= 7
+    assert len(dataset.tasks) >= 21
     assert not dataset.splits.validate()

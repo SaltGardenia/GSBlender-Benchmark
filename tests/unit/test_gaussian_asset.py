@@ -196,4 +196,5 @@ def test_repo_asset_library_parses():
     root = Path(__file__).resolve().parents[2]
     data = load_json(root / "benchmark/datasets/asset_library.json")
     ids = {entry["asset_id"] for entry in data["assets"]}
-    assert "demo_vase" in ids
+    assert "prod_drill" in ids
+    assert "prod_lamp_scan__noisy" in ids

@@ -40,7 +40,7 @@
 ## 4. 材质参数 GT
 
 - 记录参数表示：例如 Principled BSDF 的 `Base Color` / `Roughness` / `Metallic`；
-- 合成数据：直接从生成脚本写回，确保 `albedo_gt` 与 `albedo` 一致（demo 资产就是这样生成的）；
+- 合成数据：直接从生成脚本写回，确保 `albedo_gt` 与 `albedo` 一致（生产资产 `production_assets.py` 就是这样生成的）；
 - 真实数据：写明测量方式；同一材质多处采样取均值，并用 `albedo_gt_std` 之类的扩展数组记录方差；
 - 不允许把渲染拟合结果直接当 GT（那是 Pseudo GT）。
 

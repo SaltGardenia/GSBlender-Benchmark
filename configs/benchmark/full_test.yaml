@@ -1,21 +1,21 @@
-# 完整 Benchmark 配置（正式数据集下载后使用）
+# 完整生产 Benchmark 配置：21 个任务（P01–P16 / G01–G05）
 run:
   mode: full
   split: test           # 固定 test 划分，保证跨提交可比
   output_dir: runs
   resume: true
-  task_timeout_s: 600
-  max_tool_calls: 40
+  task_timeout_s: 900   # 生产任务是复合的，单任务需要多次观察/改写
+  max_tool_calls: 48
   on_missing_asset: skip
   save_traces: true
   save_snapshots: false
   record_images: true
   renderer: numpy
   seed: 0
-  categories: null       # null = 全部四类
-  difficulties: null
+  categories: null       # null = 全部八类（structured/repair/optimization/material/scene/engineering/creation/grand_challenge）
+  difficulties: null     # null = A + S
 
 agent:
   type: multi-step-vlm
   model: TODO-model-version
-  max_rounds: 12
+  max_rounds: 40

@@ -10,10 +10,12 @@
 | 字段 | 类型 | 必填 | 含义 |
 | --- | --- | --- | --- |
 | `task_id` | string | ✅ | 唯一 ID，`^[A-Za-z0-9][A-Za-z0-9_.\-]{2,127}$`，建议 `<category>_<subtask>_<编号>` |
-| `category` | enum | ✅ | `understanding` / `editing` / `reconstruction` / `autonomous` |
+| `category` | enum | ✅ | `structured` / `repair` / `optimization` / `material` / `scene` / `engineering` / `creation` / `grand_challenge`（旧四类会自动映射，见 `core/task.py`） |
 | `asset_id` | string | ✅ | 引用 `asset_library.json` 中的资产 |
 | `representation` | enum | ✅ | `3DGS` / `2DGS` |
-| `difficulty` | enum | | `easy` / `medium` / `hard`，默认 `easy` |
+| `difficulty` | enum | | `A`（Advanced）/ `S`（Specialist），默认 `A`；旧 `easy`/`medium`/`hard` 映射到 `A`/`A`/`S` |
+| `variant` | enum | | `clean` / `noisy` / `incomplete` / `ambiguous` / `corrupted` / `adversarial`，默认 `clean` |
+| `spec_id` | string | | 任务矩阵编号 `P01`–`P16` / `G01`–`G05` |
 | `weight` | number ≥ 0 | | 计分权重，默认 1 |
 | `version` | string | | 所属 Benchmark 版本，默认 `1.0.0` |
 | `evaluation_mode` | enum | | `model` / `agent`，默认 `agent`（两个榜单分开） |

@@ -21,7 +21,7 @@ Runner 会把同样的信息写进每次运行的 `environment.json`。
 
 ## 1. 数据
 
-- **demo / 冒烟**：`python scripts/generate_demo_data.py`
+- **demo / 冒烟**：`python scripts/generate_production_data.py --scan`
 - **正式数据集**：按 `docs/dataset_guide.md` 放入目录并在 `asset_library.json` 登记，然后：
 
 ```bash
