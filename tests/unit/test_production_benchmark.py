@@ -112,14 +112,18 @@ def test_scan_asset_marks_artifacts_and_real_structure():
     assert counts["outliers"] > 0 and counts["ghosts"] > 0
 
 
-def test_reference_image_exists_for_p15():
-    path = REPO / "benchmark/datasets/synthetic/3dgs/prod_headphones_ref/reference.npz"
-    if not path.is_file():
-        pytest.skip("reference image not generated in this checkout")
-    with np.load(path, allow_pickle=False) as data:
-        image = data["image"]
+def test_reference_image_for_p15():
+    """参考图能渲染出来；仓库已生成时顺带核对落盘文件（CI 里资产不入库，只校验渲染）。"""
+    from gsblender_benchmark.core.reference import make_reference_image
+
+    asset = build_asset("prod_headphones_ref")
+    image = make_reference_image(asset, material_overrides={"shell_l": "chrome", "shell_r": "chrome"})
     assert image.ndim == 3 and image.shape[-1] == 3
     assert float(image.mean()) > 0
+    path = REPO / "benchmark/datasets/synthetic/3dgs/prod_headphones_ref/reference.npz"
+    if path.is_file():
+        with np.load(path, allow_pickle=False) as data:
+            assert data["image"].shape == image.shape
 
 
 # ---------------------------------------------------------------- evaluators
@@ -293,9 +297,10 @@ def test_each_production_evaluator_runs_on_its_own_task():
     """21 个任务各自的 evaluator 都能在「空交付」的会话上给出结果（不崩溃）。"""
     from gsblender_benchmark.datasets.loader import Dataset
 
-    dataset = Dataset.load(root=REPO)
+    dataset = Dataset.load(root=REPO, asset_library_path=None)
+    # 资产由生成器在内存里构建：CI 检出里没有 benchmark/datasets/synthetic/ 下的 npz
     for task in dataset.tasks:
-        asset = dataset.library.load_asset(task.asset_id)
+        asset = build_asset(task.asset_id)
         session = AgentSession(
             task_id=task.task_id,
             asset=asset,

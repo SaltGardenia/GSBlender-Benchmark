@@ -30,7 +30,7 @@
 | Exact Replay / Agent Replay / Cross-Agent Replay + 轨迹 Schema | ✅ 已实现 |
 | 报告（JSON / Markdown / CSV）、可视化数据、Leaderboard、综合评分 | ✅ 已实现 |
 | Baseline：Random / Rule-based / Single-step VLM / Multi-step VLM / Closed-loop | ✅ 已实现 |
-| 测试（单元 / 集成 / 端到端）与 CI | ✅ 206 个测试通过，GitHub Actions 双平台 |
+| 测试（单元 / 集成 / 端到端）与 CI | ✅ 206 个测试通过（CI 先确定性生成资产再跑测试），GitHub Actions 双平台 |
 | **生产任务集（P01–P16 / G01–G05）** | ✅ 21 个复合任务 + 16 个生产资产 + 隐藏故障变体（[task_matrix.md](task_matrix.md)） |
 | **Benchmark Dataset（外部真实资产集）** | ⏳ **待下载后登记**（仓库内仅有可重建的合成生产资产） |
 | 真实资产的人工 GT 标注 | ⏳ 待数据集到位后进行 |
