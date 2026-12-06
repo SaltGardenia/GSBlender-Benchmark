@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/SaltGardenia/GSBlender-Benchmark/schemas/task.schema.json",
   "title": "GSBlender Benchmark Task",
-  "description": "单个 Benchmark 任务。ground_truth 只对 Evaluator 可见，绝不允许出现在 input / expected_output 中。",
+  "description": "单个生产级 Benchmark 任务。ground_truth 只对 Evaluator 可见，绝不允许出现在 input / expected_output 中。任务必须包含多个相互依赖的编辑操作（不能一次工具调用完成），并声明交付物与验收硬门槛。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,11 +25,16 @@
     "category": {
       "type": "string",
       "enum": [
-        "understanding",
-        "editing",
-        "reconstruction",
-        "autonomous"
-      ]
+        "structured",
+        "repair",
+        "optimization",
+        "material",
+        "scene",
+        "engineering",
+        "creation",
+        "grand_challenge"
+      ],
+      "description": "生产任务六大类 + Grand Challenge：结构化 / 修复 / 优化 / 材料 / 场景 / 工程 / 创作 / 长流程复合"
     },
     "asset_id": {
       "type": "string",
@@ -45,11 +50,11 @@
     "difficulty": {
       "type": "string",
       "enum": [
-        "easy",
-        "medium",
-        "hard"
+        "A",
+        "S"
       ],
-      "default": "easy"
+      "default": "A",
+      "description": "A = Advanced，S = Specialist（Specialist 为需要多模块联合推理的旗舰任务）"
     },
     "weight": {
       "type": "number",
@@ -108,7 +113,7 @@
     },
     "ground_truth": {
       "type": "object",
-      "description": "GT 区域、材料、几何、可见性等，仅 Evaluator 可见。",
+      "description": "GT 区域、材料、几何、可见性、连接/层级图、交付物等，仅 Evaluator 可见。",
       "properties": {
         "region_keys": {
           "type": "array",
@@ -229,6 +234,16 @@
         }
       },
       "additionalProperties": false
+    },
+    "variant": {
+      "type": "string",
+      "default": "clean",
+      "description": "故障变体：clean / noisy / incomplete / ambiguous / corrupted / adversarial。测试集同时使用该字段与 tags 筛选。"
+    },
+    "spec_id": {
+      "type": "string",
+      "pattern": "^[PG][0-9]{2}$",
+      "description": "任务矩阵编号：P01–P16 或 G01–G05。同一 spec 的实例共享指令与交付物，变体体现在 asset_id / variant / seed。"
     }
   }
 }

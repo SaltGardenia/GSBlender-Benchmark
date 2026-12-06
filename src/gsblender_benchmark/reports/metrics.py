@@ -1,11 +1,15 @@
-"""结果聚合与综合评分（开发清单 §9.1 / §9.3）。
+"""结果聚合与综合评分（生产 Benchmark §八）。
 
-四大类分数：
+八类生产分数（六大类 + Grand Challenge 与其他）：
 
-``S_total = w_u S_u + w_e S_e + w_p S_p + w_a S_a``
+``S_total = Σ w_c S_c / Σ w_c``
+
+同时汇总**五维验收指标**（结构 / 视觉 / 物理 / 可编辑 / 交付）与
+**两个贯穿维度**（Modification Scope Accuracy、Recovery & Reproducibility），
+这两部分让「总分高但结构没拆对」「总分高但改了不该改的东西」一眼可见。
 
 权重必须公开，并且只在固定 Benchmark 版本与数据集版本下可比。
-第一版默认权重刻意标为 ``provisional``——开发清单要求正式权重由实验确定。
+第一版默认权重刻意标为 ``provisional``——正式权重由实验确定。
 """
 
 from __future__ import annotations
@@ -21,22 +25,47 @@ from ..evaluators.metrics import aggregate, higher_is_better
 __all__ = [
     "CATEGORIES",
     "DEFAULT_CATEGORY_WEIGHTS",
+    "PRODUCTION_DIMENSIONS",
     "CategoryScore",
     "ScoreBoard",
     "compute_scores",
     "group_outcomes",
 ]
 
-CATEGORIES = ("understanding", "editing", "reconstruction", "autonomous")
+CATEGORIES = (
+    "structured",
+    "repair",
+    "optimization",
+    "material",
+    "scene",
+    "engineering",
+    "creation",
+    "grand_challenge",
+)
 
-#: 权重依据：开发清单 §9.3 指出四类权重需在正式发布前由实验确定。
-#: 这里的取值是「基础能力 + 编辑 + 物理重建 + 自主」均衡的先验值，报告中必须标注 provisional。
+#: 权重依据：任务清单 §十 的优先级（结构 > 材料 > 创作/工程 > Grand Challenge）。
+#: Grand Challenge 是长流程复合任务，权重最高；报告中必须标注 provisional。
 DEFAULT_CATEGORY_WEIGHTS = {
-    "understanding": 0.25,
-    "editing": 0.30,
-    "reconstruction": 0.25,
-    "autonomous": 0.20,
+    "structured": 0.18,
+    "repair": 0.12,
+    "optimization": 0.08,
+    "material": 0.18,
+    "scene": 0.10,
+    "engineering": 0.08,
+    "creation": 0.10,
+    "grand_challenge": 0.16,
 }
+
+#: 五维验收 + 两个贯穿维度（与 ``core.task.PRODUCTION_DIMENSIONS`` 一致）。
+PRODUCTION_DIMENSIONS = (
+    "structural_quality",
+    "visual_quality",
+    "physical_quality",
+    "editability",
+    "production_quality",
+    "modification_scope_accuracy",
+    "recovery_reproducibility",
+)
 
 
 def _normalized_for_ranking(metric: str, value: float | None) -> float | None:
@@ -94,6 +123,8 @@ class ScoreBoard:
     dataset_version: str | None = None
     by_difficulty: dict[str, dict[str, Any]] = field(default_factory=dict)
     by_representation: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: 五维验收 + 两个贯穿维度：维度名 -> {mean, n, std, ci_low, ci_high}
+    dimensions: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +139,7 @@ class ScoreBoard:
             "dataset_version": self.dataset_version,
             "by_difficulty": self.by_difficulty,
             "by_representation": self.by_representation,
+            "dimensions": self.dimensions,
         }
 
 
@@ -182,6 +214,7 @@ def compute_scores(
             "done": len(done),
             **(aggregate(vals) if vals else {"n": 0, "mean": None}),
         }
+    dimensions = _dimension_summary(outcomes)
     by_representation: dict[str, dict[str, Any]] = {}
     for rep in sorted({getattr(o.task.representation, "value", o.task.representation) for o in outcomes}):
         subset = [o for o in outcomes if getattr(o.task.representation, "value", o.task.representation) == rep]
@@ -201,7 +234,35 @@ def compute_scores(
         dataset_version=dataset_version,
         by_difficulty=by_difficulty,
         by_representation=by_representation,
+        dimensions=dimensions,
     )
+
+
+def _dimension_summary(outcomes: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """汇总五维验收 + 两个贯穿维度。
+
+    只统计任务结果里真实出现的维度：材料任务不评 editability 时，
+    该维度不会因为「没写」而被当成 1.0。
+    """
+    values: dict[str, list[float]] = {name: [] for name in PRODUCTION_DIMENSIONS}
+    for outcome in outcomes:
+        if not _is_done(outcome):
+            continue
+        dims = ((outcome.result.metrics or {}).get("dimensions") or {}) if outcome.result else {}
+        for name in PRODUCTION_DIMENSIONS:
+            value = dims.get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value):
+                values[name].append(float(value))
+        # MSA / Recovery 也可能由 evaluator 直接给出（不经过维度表）
+        for name in ("modification_scope_accuracy", "recovery_reproducibility"):
+            value = (outcome.result.metrics or {}).get(name) if outcome.result else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value):
+                if name not in dims:
+                    values[name].append(float(value))
+    return {
+        name: (aggregate(vals) if vals else {"n": 0, "mean": None})
+        for name, vals in values.items()
+    }
 
 
 def group_outcomes(outcomes: Iterable[Any], key: str) -> dict[str, list[Any]]:

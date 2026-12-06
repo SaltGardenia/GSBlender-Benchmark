@@ -2,7 +2,7 @@
 
 ## 1. 新增一类任务
 
-1. 在 `benchmark/tasks/<category>/` 下写任务 JSON（`category` 用现有四类之一即可复用评测器）；
+1. 在 `benchmark/tasks/<category>/` 下写任务 JSON（`category` 用生产八类之一即可复用评测器；完整矩阵见 `task_matrix.md`）；
 2. 如果语义新到需要新评测器，按下节注册；
 3. `python scripts/validate_dataset.py` 确认能加载。
 

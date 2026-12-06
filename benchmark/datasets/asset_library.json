@@ -3,42 +3,484 @@
   "_comment": "asset_id -> 资产位置。数据集未下载时保留为空；下载后按 metadata 目录结构登记。",
   "assets": [
     {
-      "asset_id": "demo_vase",
+      "asset_id": "prod_drill",
       "representation": "3DGS",
       "kind": "synthetic",
-      "path": "benchmark/datasets/synthetic/3dgs/demo_vase/asset.npz",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_drill/asset.npz",
       "renderer": "numpy",
-      "tags": ["synthetic", "demo", "multi_material", "unseen_objects"],
+      "spec_id": "P01",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p01",
+        "production"
+      ],
       "license": "CC BY 4.0 (synthetic, generated in-repo)",
-      "notes": "由 scripts/generate_demo_data.py 生成，可随时重建"
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
     },
     {
-      "asset_id": "demo_table",
-      "representation": "2DGS",
-      "kind": "synthetic",
-      "path": "benchmark/datasets/synthetic/2dgs/demo_table/asset.npz",
-      "renderer": "numpy",
-      "tags": ["synthetic", "demo", "unseen_objects"],
-      "license": "CC BY 4.0 (synthetic, generated in-repo)",
-      "notes": "由 scripts/generate_demo_data.py 生成，可随时重建"
-    },
-    {
-      "asset_id": "REPLACE_ME_3dgs_object",
+      "asset_id": "prod_drill__adversarial",
       "representation": "3DGS",
-      "kind": "real_world",
-      "path": "benchmark/datasets/real_world/3dgs/REPLACE_ME/asset.npz",
-      "tags": ["real"],
-      "license": "TBD",
-      "notes": "占位条目：下载真实资产后改写 asset_id/path，或删除本条目"
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_drill__adversarial/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P01",
+      "variant": "adversarial",
+      "tags": [
+        "adversarial",
+        "p01",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
     },
     {
-      "asset_id": "REPLACE_ME_2dgs_object",
-      "representation": "2DGS",
+      "asset_id": "prod_drill__ambiguous",
+      "representation": "3DGS",
       "kind": "synthetic",
-      "path": "benchmark/datasets/synthetic/2dgs/REPLACE_ME/asset.npz",
-      "tags": ["2dgs"],
-      "license": "TBD",
-      "notes": "占位条目：下载 2DGS 资产后改写 asset_id/path，或删除本条目"
+      "path": "benchmark/datasets/synthetic/3dgs/prod_drill__ambiguous/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P01",
+      "variant": "ambiguous",
+      "tags": [
+        "ambiguous",
+        "p01",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_drill__corrupted",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_drill__corrupted/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P01",
+      "variant": "corrupted",
+      "tags": [
+        "corrupted",
+        "p01",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_drill__noisy",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_drill__noisy/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P01",
+      "variant": "noisy",
+      "tags": [
+        "noisy",
+        "p01",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_chair",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_chair/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P02",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p02",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_chair__corrupted",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_chair__corrupted/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P02",
+      "variant": "corrupted",
+      "tags": [
+        "corrupted",
+        "p02",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_pump",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_pump/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P03",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p03",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_pump__corrupted",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_pump__corrupted/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P03",
+      "variant": "corrupted",
+      "tags": [
+        "corrupted",
+        "p03",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_lamp_scan",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_lamp_scan/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P04",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p04",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_lamp_scan__adversarial",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_lamp_scan__adversarial/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P04",
+      "variant": "adversarial",
+      "tags": [
+        "adversarial",
+        "p04",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_lamp_scan__incomplete",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_lamp_scan__incomplete/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P04",
+      "variant": "incomplete",
+      "tags": [
+        "incomplete",
+        "p04",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_lamp_scan__noisy",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_lamp_scan__noisy/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P04",
+      "variant": "noisy",
+      "tags": [
+        "noisy",
+        "p04",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_cup_partial",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_cup_partial/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P05",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p05",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_mug_dense",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_mug_dense/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P06",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p06",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_coffee",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_coffee/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P07",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p07",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_coffee__ambiguous",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_coffee__ambiguous/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P07",
+      "variant": "ambiguous",
+      "tags": [
+        "ambiguous",
+        "p07",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_coffee__corrupted",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_coffee__corrupted/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P07",
+      "variant": "corrupted",
+      "tags": [
+        "corrupted",
+        "p07",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_headphones",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_headphones/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P08",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p08",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_headphones__ambiguous",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_headphones__ambiguous/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P08",
+      "variant": "ambiguous",
+      "tags": [
+        "ambiguous",
+        "p08",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_kettle",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_kettle/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P09",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p09",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_kettle__corrupted",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_kettle__corrupted/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P09",
+      "variant": "corrupted",
+      "tags": [
+        "corrupted",
+        "p09",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_kettle__noisy",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_kettle__noisy/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P09",
+      "variant": "noisy",
+      "tags": [
+        "noisy",
+        "p09",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_brand_batch",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_brand_batch/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P10",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p10",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_toaster",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_toaster/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P11",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p11",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_thermos",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_thermos/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P12",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p12",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_handoff",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_handoff/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P13",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p13",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_speaker_anim",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_speaker_anim/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P14",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p14",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_headphones_ref",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_headphones_ref/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P15",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p15",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
+    },
+    {
+      "asset_id": "prod_lamp_versions",
+      "representation": "3DGS",
+      "kind": "synthetic",
+      "path": "benchmark/datasets/synthetic/3dgs/prod_lamp_versions/asset.npz",
+      "renderer": "numpy",
+      "spec_id": "P16",
+      "variant": "clean",
+      "tags": [
+        "clean",
+        "p16",
+        "production"
+      ],
+      "license": "CC BY 4.0 (synthetic, generated in-repo)",
+      "notes": "由 scripts/generate_production_data.py 生成，可随时重建"
     }
   ]
 }

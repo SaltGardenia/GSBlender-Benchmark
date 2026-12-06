@@ -1,10 +1,10 @@
-# 仓库内演示配置：只使用 demo 资产，无需下载数据集即可跑通完整闭环。
+# 仓库内演示配置：使用仓库内生成的 21 个生产任务资产，无需下载数据集即可跑通完整闭环。
 run:
   mode: full            # single | set | full
   split: test
   output_dir: runs
   resume: true
-  task_timeout_s: 120
+  task_timeout_s: 300
   save_traces: true
   record_images: true
   renderer: numpy

@@ -51,7 +51,7 @@ benchmark/datasets/
 
 ```json
 {
-  "asset_id": "demo_vase",
+  "asset_id": "prod_drill",
   "representation": "3DGS",
   "renderer": "numpy",
   "tags": ["synthetic", "multi_material"],
@@ -81,7 +81,7 @@ benchmark/datasets/
 或者把资产放进约定目录后运行：
 
 ```bash
-python scripts/generate_demo_data.py --scan --no-generate
+python scripts/generate_production_data.py --scan
 ```
 
 ## 4. 数据集清单与版本

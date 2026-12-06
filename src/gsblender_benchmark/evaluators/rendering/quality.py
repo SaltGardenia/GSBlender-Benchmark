@@ -19,7 +19,16 @@ from ...core.task import BenchmarkTask
 from ..base import BaseEvaluator, EvaluationResult
 from ..metrics import MetricUnavailable, image_mae, lpips_distance, psnr, ssim
 
-__all__ = ["RenderingQualityEvaluator", "NovelLightingEvaluator", "NovelViewEvaluator", "ReconstructionContrastEvaluator"]
+__all__ = [
+    "RenderingQualityEvaluator",
+    "NovelLightingEvaluator",
+    "NovelViewEvaluator",
+    "ReconstructionContrastEvaluator",
+    "comparison_views",
+    "render_images",
+    "silhouette_iou",
+    "render_comparison",
+]
 
 RENDER_PROTOCOL_KEYS = ("color_space", "data_range", "exposure", "color_management", "renderer", "samples", "camera", "lighting")
 
@@ -274,3 +283,104 @@ def _load_image(image: Any) -> np.ndarray | None:
 
 def make_rig(preset: dict[str, Any] | None) -> LightingRig:
     return LightingRig.from_dict(preset)
+
+
+# ---------------------------------------------------------------------------
+# 生产评测共用的「前后对照渲染」
+# ---------------------------------------------------------------------------
+
+DEFAULT_COMPARISON_CAMERAS: tuple[dict[str, Any], ...] = (
+    {"name": "front", "position": [0.0, -3.0, 0.8], "target": [0.0, 0.0, 0.0]},
+    {"name": "side", "position": [3.0, 0.0, 0.8], "target": [0.0, 0.0, 0.0]},
+    {"name": "three_quarter", "position": [2.1, -2.1, 1.4], "target": [0.0, 0.0, 0.0]},
+)
+
+
+def comparison_views(
+    record: SessionRecord | None = None,
+    extra: list[dict[str, Any]] | None = None,
+    asset: GaussianAsset | None = None,
+) -> list[dict[str, Any]]:
+    """对照渲染用的相机：优先资产自带的标准视角，再补上 Agent 用过的视角。"""
+    preset = (asset.metadata.extra.get("views") if asset is not None else None) or DEFAULT_COMPARISON_CAMERAS
+    views = [{k: v for k, v in dict(cam).items() if k in ("name", "position", "target", "up", "focal")} for cam in preset[:3]]
+    seen = {tuple(round(float(v), 2) for v in cam["position"]) for cam in views}
+    for obs in (record.observations if record is not None else []):
+        if obs.image is None or not obs.camera.get("position"):
+            continue
+        key = tuple(round(float(v), 2) for v in obs.camera["position"])
+        if key in seen:
+            continue
+        seen.add(key)
+        views.append({"name": f"agent_{len(views)}", "position": list(obs.camera["position"]), "target": list(obs.camera.get("target", [0, 0, 0]))})
+    for cam in extra or []:
+        views.append(dict(cam))
+    return views
+
+
+def render_images(asset: GaussianAsset, views: list[dict[str, Any]], *, lighting: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    renderer = NumpyRenderer()
+    out = []
+    for view in views:
+        cam = {k: v for k, v in view.items() if k != "name"}
+        try:
+            payload = renderer.render(asset.view(writable=False), camera=cam, lighting=dict(lighting or {}))
+            image = np.asarray(payload["image"], dtype=np.float32)
+        except Exception:
+            image = np.zeros((8, 8, 3), dtype=np.float32)
+        out.append({"name": view.get("name", "view"), "image": image})
+    return out
+
+
+def silhouette_iou(image_a: Any, image_b: Any, *, threshold: float = 0.02) -> float:
+    """轮廓保持：前景（非背景）像素集合的 IoU。"""
+    a = np.asarray(image_a, dtype=np.float64)
+    b = np.asarray(image_b, dtype=np.float64)
+    if a.shape != b.shape:
+        return 0.0
+    fa = a.reshape(-1, a.shape[-1]).mean(axis=1) > threshold if a.ndim == 3 else a > threshold
+    fb = b.reshape(-1, b.shape[-1]).mean(axis=1) > threshold if b.ndim == 3 else b > threshold
+    union = np.sum(fa | fb)
+    if union == 0:
+        return 1.0
+    return float(np.sum(fa & fb) / union)
+
+
+def render_comparison(
+    before: GaussianAsset,
+    after: GaussianAsset,
+    *,
+    record: SessionRecord | None = None,
+    lighting: dict[str, Any] | None = None,
+    views: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """同一相机/光照下「修改前 vs 修改后」的对照渲染指标。
+
+    这是所有「不能改动周围环境」类任务的共同验收信号：结构类任务要求接近 1，
+    轻量化任务要求 PSNR/轮廓不塌，材料任务只看目标区域变化。
+    """
+    views = views or comparison_views(record, asset=before)
+    light = dict(lighting or {})
+    before_images = render_images(before, views, lighting=light)
+    after_images = render_images(after, views, lighting=light)
+    per_view = {}
+    for a, b in zip(before_images, after_images):
+        try:
+            p = float(psnr(b["image"], a["image"]))
+        except Exception:
+            p = 0.0
+        try:
+            s = float(ssim(b["image"], a["image"]))
+        except Exception:
+            s = 0.0
+        per_view[a["name"]] = {
+            "psnr": p if np.isfinite(p) else 0.0,
+            "ssim": s if np.isfinite(s) else 0.0,
+            "silhouette_iou": silhouette_iou(a["image"], b["image"]),
+        }
+    return {
+        "psnr": float(np.mean([v["psnr"] for v in per_view.values()])) if per_view else 0.0,
+        "ssim": float(np.mean([v["ssim"] for v in per_view.values()])) if per_view else 0.0,
+        "silhouette_iou": float(np.mean([v["silhouette_iou"] for v in per_view.values()])) if per_view else 0.0,
+        "per_view": per_view,
+    }

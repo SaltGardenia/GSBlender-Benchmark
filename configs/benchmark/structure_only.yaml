@@ -1,0 +1,13 @@
+# 第一优先级子集（任务清单 §十）：P01–P03 组件分解 / 可编辑性 / 装配关系
+run:
+  mode: full
+  split: test
+  output_dir: runs
+  resume: true
+  task_timeout_s: 600
+  record_images: true
+  renderer: numpy
+  categories: [structured]
+
+agent:
+  type: rule-based

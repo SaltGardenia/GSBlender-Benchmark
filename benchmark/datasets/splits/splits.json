@@ -1,26 +1,45 @@
 {
-  "version": "0.1.0",
-  "_comment": "按物体实例划分：同一 asset_id 只能出现在一个 split。holdout 中的资产必须位于 test，用于未见物体/材质/光照/视角测试。demo_vase 在当前 demo 中同时充当 train 与（通过 task_id 级别 holdout 的）评估对象，正式数据集必须严格分开。",
-  "train": [
-    "demo_vase"
-  ],
+  "version": "2.0.0",
+  "_comment": "生产 Benchmark 划分：按资产实例划分，同一资产只出现在一个 split。demo 阶段 test = 全部 21 个生产任务的主资产 + 隐藏故障变体；holdout 标记哪些维度的泛化会被单独汇报（未见物体/材料/光照/视角/跨表示）。",
+  "train": [],
   "val": [],
   "test": [
-    "demo_table"
+    "prod_drill",
+    "prod_chair",
+    "prod_pump",
+    "prod_lamp_scan",
+    "prod_lamp_scan__noisy",
+    "prod_lamp_scan__incomplete",
+    "prod_lamp_scan__adversarial",
+    "prod_cup_partial",
+    "prod_mug_dense",
+    "prod_coffee",
+    "prod_coffee__ambiguous",
+    "prod_coffee__corrupted",
+    "prod_headphones",
+    "prod_headphones__ambiguous",
+    "prod_kettle",
+    "prod_kettle__noisy",
+    "prod_kettle__corrupted",
+    "prod_brand_batch",
+    "prod_toaster",
+    "prod_thermos",
+    "prod_handoff",
+    "prod_speaker_anim",
+    "prod_headphones_ref",
+    "prod_lamp_versions",
+    "prod_drill__noisy",
+    "prod_drill__ambiguous",
+    "prod_drill__corrupted",
+    "prod_drill__adversarial",
+    "prod_chair__corrupted",
+    "prod_pump__corrupted"
   ],
   "holdout": {
-    "unseen_objects": [
-      "demo_table"
-    ],
-    "unseen_materials": [],
-    "unseen_lighting": [
-      "demo_table"
-    ],
-    "unseen_views": [
-      "demo_table"
-    ],
-    "cross_representation": [
-      "demo_table"
-    ]
+    "unseen_objects": ["prod_toaster", "prod_thermos", "prod_handoff"],
+    "unseen_materials": ["prod_brand_batch", "prod_headphones_ref"],
+    "unseen_lighting": ["prod_thermos"],
+    "unseen_views": ["prod_cup_partial"],
+    "cross_representation": []
   }
 }

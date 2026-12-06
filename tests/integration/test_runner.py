@@ -20,7 +20,7 @@ from gsblender_benchmark.agents.vlm import (
     StaticVLMResponder,
 )
 from gsblender_benchmark.core.assets import AssetLibrary
-from gsblender_benchmark.core.demo_assets import make_vase_asset
+from gsblender_benchmark.core.production_assets import build_asset
 from gsblender_benchmark.core.gaussian import save_asset_npz
 from gsblender_benchmark.core.runner import (
     BenchmarkRunner,
@@ -36,7 +36,7 @@ from gsblender_benchmark.utils import load_json
 def _task_dict(task_id: str = "runner_task_001", **overrides) -> dict:
     base = {
         "task_id": task_id,
-        "category": "understanding",
+        "category": "structured",
         "asset_id": "demo_vase",
         "representation": "3DGS",
         "input": {"instruction": "find the handle"},
@@ -51,7 +51,7 @@ def _task_dict(task_id: str = "runner_task_001", **overrides) -> dict:
 @pytest.fixture()
 def runner_env(tmp_path: Path):
     """构造一个只含 demo 资产与单个任务的数据集，Runner 的输出写进 tmp。"""
-    asset = make_vase_asset(n_body=120, n_handle=40, seed=1)
+    asset = build_asset("prod_drill")
     save_asset_npz(asset, tmp_path / "vase.npz")
     (tmp_path / "tasks").mkdir()
     (tmp_path / "tasks" / "t1.json").write_text(json.dumps(_task_dict()), encoding="utf-8")
@@ -123,6 +123,33 @@ def test_random_agent_scores_low(runner_env):
     outcomes = runner.run()
     assert all(o.score <= 1.0 for o in outcomes)
     assert any(o.score < 1.0 for o in outcomes)
+
+
+def test_empty_selection_keeps_run_ok(runner_env, tmp_path):
+    # 只读任务会先拒掉写操作，这里换一个允许材料编辑的任务
+    task = _task_dict()
+    task["constraints"] = {"target_regions": ["handle"], "max_tool_calls": 20}
+    (runner_env / "tasks" / "t1.json").write_text(json.dumps(task), encoding="utf-8")
+    (runner_env / "tasks" / "t2.json").unlink()
+
+    """阈值筛选后拿到空选区再编辑，是合法的探测行为，不应把整次运行标成 partial。"""
+
+    class ProbeAgent(RuleBasedAgent):
+        def run(self, observation):
+            if not getattr(self, "_probed", False):
+                self._probed = True
+                return AgentResponse.act(
+                    [
+                        ToolCall("select_by_threshold", {"attribute": "metallic", "min": 0.9, "max": 1.0}),
+                        ToolCall("set_material", {"use_current_selection": True, "albedo": [0.5, 0.5, 0.5]}),
+                        ToolCall("describe_asset", {}),
+                    ]
+                )
+            return AgentResponse.answer({"action": "finish"})
+
+    runner = _runner(runner_env, lambda: ProbeAgent())
+    outcomes = runner.run()
+    assert all(o.status == "ok" for o in outcomes)
 
 
 def test_agent_crash_is_isolated(runner_env):
