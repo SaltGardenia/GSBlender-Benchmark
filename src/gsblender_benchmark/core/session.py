@@ -24,6 +24,7 @@ import numpy as np
 
 from ..utils import ensure_dir, sha256_json, write_json_atomic
 from .gaussian import AssetView, GaussianAsset
+from .stages import clean_stage_argument, normalize_stage, stage_map_for, tool_accepts_stage
 
 __all__ = [
     "ToolError",
@@ -63,6 +64,19 @@ class BudgetExceededError(ToolError):
 
 @dataclass
 class ToolSpec:
+    """工具规格。
+
+    写权限标注分成两个正交维度，供外部编排工具（GSBlender / MCP）对齐：
+
+    * ``mutating``：会不会改写资产 / 会话状态——只读任务据此拒绝；
+    * ``reversible``：写操作能否撤销（回滚 / checkpoint / 版本恢复）。只对
+      ``mutating`` 工具有意义；``mutating=True, reversible=False`` 即「破坏性写」，
+      例如删除高斯点、丢弃扫描伪影这类不可逆的清理。
+    * ``stage``：工具默认属于哪个生产阶段（可选）；解析规则见
+      :mod:`..evaluators.workflow_stages`。语义随调用变化的工具（``diagnose_scene``、
+      ``render_rgb``）更适合在调用参数里用 ``stage="..."`` 显式声明。
+    """
+
     name: str
     description: str
     parameters: dict[str, Any]
@@ -72,6 +86,18 @@ class ToolSpec:
     cost: float = 0.0
     observed: bool = False
     requires_write: bool = False
+    reversible: bool = True
+    stage: str | None = None
+
+    @property
+    def read_only(self) -> bool:
+        """不需要写权限的工具（``mutating=False`` 且 ``requires_write=False``）。"""
+        return not (self.mutating or self.requires_write)
+
+    @property
+    def destructive(self) -> bool:
+        """写操作且无法撤销。"""
+        return self.mutating and not self.reversible
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -80,6 +106,8 @@ class ToolSpec:
             "parameters": self.parameters,
             "category": self.category,
             "mutating": self.mutating,
+            "reversible": self.reversible,
+            "read_only": self.read_only,
         }
 
 
@@ -194,6 +222,8 @@ class ToolCallRecord:
     blocked: bool = False
     started_at: float = 0.0
     finished_at: float = 0.0
+    #: 本次调用显式声明的生产阶段（参数里的 ``stage``，归一化后）；未声明为 ``None``。
+    stage: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -212,6 +242,7 @@ class ToolCallRecord:
             "latency_s": round(self.result.latency_s, 6),
             "started_at": self.started_at,
             "finished_at": self.finished_at,
+            "stage": self.stage,
         }
 
 
@@ -260,6 +291,10 @@ class SessionRecord:
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     agent: dict[str, Any] = field(default_factory=dict)
     task_fingerprint: str = ""
+    #: 工具规格自报的阶段（``ToolSpec.stage``）；评测器与任务登记合并使用。
+    tool_stage_map: dict[str, str] = field(default_factory=dict)
+    #: 任务在 ``input.stages`` 里登记的工具 → 阶段映射。
+    task_stage_map: dict[str, str] = field(default_factory=dict)
 
     # ---- 便捷访问 -------------------------------------------------------
     def successful_calls(self) -> list[ToolCallRecord]:
@@ -296,10 +331,13 @@ class SessionRecord:
             "recoverable_failures": self.recoverable_failures,
             "agent": dict(self.agent),
             "task_fingerprint": self.task_fingerprint,
+            "tool_stage_map": dict(self.tool_stage_map),
+            "task_stage_map": dict(self.task_stage_map),
         }
 
 
 #: 会产生写操作的默认工具名集合（工具注册时也会按 ``mutating`` 标记补充）。
+#: 外部工具（GSBlender 等）不看这张表，由 :class:`ToolSpec` 的 ``mutating`` 标注决定。
 MUTATING_TOOL_NAMES = frozenset(
     {
         "set_material",
@@ -314,6 +352,59 @@ MUTATING_TOOL_NAMES = frozenset(
         "restore_material",
     }
 )
+
+#: 不可撤销的默认写工具（``mutating=True, reversible=False``）。
+DESTRUCTIVE_TOOL_NAMES = frozenset({"delete_gaussians"})
+
+
+def tool_spec_from_mapping(name: str, entry: dict[str, Any], handler: Callable[[ToolContext, dict[str, Any]], Any]) -> ToolSpec:
+    """把外部注册表的一条记录转成 :class:`ToolSpec`。
+
+    这是「两套工具注册表」之间的唯一转换约定，接入 GSBlender、MCP 或任何自有注册表
+    都走这里，字段名与 GSBlender ``TOOL_SPECS`` 保持一致：
+
+    * ``description`` / ``text`` / ``summary``：工具说明；
+    * ``parameters`` / ``input_schema`` / ``inputSchema`` / ``schema``：JSON schema，
+      缺失时按 ``{}``（无参数）处理；
+    * ``mutates`` / ``mutating`` / ``writes`` / ``read_only``：是否写；
+    * ``reversible`` / ``undoable`` / ``destructive``：能否撤销；
+    * ``stage`` / ``phase``：默认生产阶段（可选）；
+    * ``observed`` / ``category`` / ``cost``：观察预算与成本。
+
+    写权限缺省按「读」处理：外部工具没声明 ``mutates`` 时不会被当成写工具，
+    因此只读任务里它可以被调用——这是对齐时最安全的方向（漏标只影响权限，
+    不会让只读任务误拒只读工具）。
+    """
+    entry = dict(entry or {})
+    mutating = _first_bool(entry, "mutates", "mutating", "writes")
+    if "read_only" in entry or "readonly" in entry:
+        mutating = not _first_bool(entry, "read_only", "readonly")
+    reversible = _first_bool(entry, "reversible", "undoable", default=None)
+    if reversible is None:
+        destructive = _first_bool(entry, "destructive", default=None)
+        reversible = not destructive if destructive is not None else not (mutating and name in DESTRUCTIVE_TOOL_NAMES)
+    parameters = entry.get("parameters") or entry.get("input_schema") or entry.get("inputSchema") or entry.get("schema") or {}
+    description = str(entry.get("description") or entry.get("text") or entry.get("summary") or name)
+    return ToolSpec(
+        name=name,
+        description=description,
+        parameters=dict(parameters),
+        handler=handler,
+        category=str(entry.get("category") or entry.get("group") or "general"),
+        mutating=mutating,
+        observed=_first_bool(entry, "observed", default=None) is True,
+        cost=float(entry.get("cost") or 0.0),
+        requires_write=mutating,
+        reversible=bool(reversible),
+        stage=entry.get("stage") or entry.get("phase"),
+    )
+
+
+def _first_bool(entry: dict[str, Any], *keys: str, default: bool | None = False) -> bool | None:
+    for key in keys:
+        if key in entry and entry[key] is not None:
+            return bool(entry[key])
+    return default
 
 
 class AgentSession:
@@ -378,6 +469,14 @@ class AgentSession:
             allowed.append(spec.schema())
         return sorted(allowed, key=lambda s: s["name"])
 
+    def tool_stage_map(self) -> dict[str, str]:
+        """工具规格自报的阶段（``ToolSpec.stage``），交给评测器与任务登记合并。"""
+        return {
+            name: spec.stage
+            for name, spec in self.tools.items()
+            if spec.stage and normalize_stage(spec.stage)
+        }
+
     @property
     def read_only(self) -> bool:
         return bool(getattr(self.constraints, "read_only", False))
@@ -390,7 +489,7 @@ class AgentSession:
         allowed = self.constraints.tool_allowed(name) if self.constraints is not None else True
         if not allowed:
             raise PermissionDeniedError(f"tool '{name}' is not allowed for this task")
-        if self.read_only and (spec.mutating or spec.requires_write):
+        if self.read_only and not spec.read_only:
             raise PermissionDeniedError(f"tool '{name}' is mutating but the task is read-only")
 
     def _check_budget(self) -> None:
@@ -411,11 +510,16 @@ class AgentSession:
         result = ToolResult(ok=False)
         blocked = False
         observation_delta = 0
+        declared_stage: str | None = None
         self._version_at_call_start = self.asset.version
         try:
             spec = self.tools.get(tool)
             if spec is None:
                 raise ToolError(f"unknown tool '{tool}'")
+            # 阶段声明：``arguments["stage"]`` 让 Agent / 编排工具自己说明这一步属于哪个生产阶段。
+            # 工具 schema 自己声明了 stage 参数时保留，交给工具处理。
+            if not tool_accepts_stage(spec):
+                arguments, declared_stage = clean_stage_argument(arguments)
             self._check_deadline()
             self._check_permission(tool, spec)
             self._check_budget()
@@ -471,6 +575,7 @@ class AgentSession:
             blocked=blocked,
             started_at=started,
             finished_at=finished,
+            stage=declared_stage,
         )
         self.calls.append(record)
         # 只在调用出错时记录 error 事件；渲染/观察由 recorder 自己合并成一条 observation，
@@ -624,9 +729,11 @@ class AgentSession:
         self.selection = None if indices is None else np.asarray(indices, dtype=np.int64)
         self.selections.append(self.selection)
 
-    def finish(self, final_output: Any = None, failure: dict[str, Any] | None = None) -> SessionRecord:
+    def finish(self, final_output: Any = None, failure: dict[str, Any] | None = None, *, task: Any = None) -> SessionRecord:
         self._closed = True
         self.stats.wall_time_s = time.time() - self.started_at
+        declared = getattr(getattr(task, "input", None), "stages", None) if task is not None else None
+        tool_stages = self.tool_stage_map()
         record = SessionRecord(
             task_id=self.task_id,
             final_output=final_output,
@@ -640,6 +747,8 @@ class AgentSession:
             failure=failure,
             artifacts=list(self.artifacts),
             agent=dict(self.agent_info),
+            tool_stage_map=tool_stages,
+            task_stage_map=stage_map_for(None, None, overrides=declared),
         )
         record.recoverable_failures, record.recovered_failures = self._count_recoveries()
         return record

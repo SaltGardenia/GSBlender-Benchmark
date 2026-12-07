@@ -18,6 +18,7 @@ import numpy as np
 from ...core.gaussian import GaussianAsset
 from ...core.registry import EVALUATORS
 from ...core.session import SessionRecord
+from ...core.stages import DEFAULT_STAGE_OF_TOOL, REQUIRED_STAGE_ORDER, stage_for_call, stage_map_for
 from ...core.task import BenchmarkTask
 from ..base import BaseEvaluator, EvaluationResult
 from .common import assemble, deliverable_completeness, deliverable_payload, loads_json
@@ -27,7 +28,11 @@ __all__ = [
     "ProductionGrandChallengeEvaluator",
     "QualityAuditEvaluator",
     "GRAND_CHALLENGE_DIMENSION_MAP",
+    "production_stage_map",
 ]
+
+#: 兼容旧引用；阶段词表在 :mod:`...core.stages`（可登记、可按调用声明）。
+_STAGE_ORDER = REQUIRED_STAGE_ORDER
 
 GRAND_CHALLENGE_DIMENSION_MAP = {
     "structural_quality": ("structural_score", "component_iou", "repair_fidelity"),
@@ -37,45 +42,55 @@ GRAND_CHALLENGE_DIMENSION_MAP = {
     "production_quality": ("deliverable_completeness", "report_quality", "export_success", "version_completeness"),
 }
 
-#: 生产流程的阶段判定：工具 -> 阶段。
-_STAGE_OF_TOOL = {
-    "describe_asset": "diagnose",
-    "get_stats": "diagnose",
-    "query_gaussians": "diagnose",
-    "list_views": "diagnose",
-    "render_view": "inspect",
-    "observe": "inspect",
-    "select_by_region_name": "structure",
-    "select_by_bbox": "structure",
-    "select_by_threshold": "structure",
-    "select_connected": "structure",
-    "get_selection_info": "structure",
-    "set_material": "material",
-    "set_material_by_region": "material",
-    "restore_material": "material",
-    "get_material": "material",
-    "translate_gaussians": "geometry",
-    "rotate_gaussians": "geometry",
-    "scale_gaussians": "geometry",
-    "delete_gaussians": "geometry",
-    "duplicate_gaussians": "geometry",
-    "commit_edit": "deliver",
-    "rollback": "recover",
-    "finish": "deliver",
-}
-
-_STAGE_ORDER = ("diagnose", "inspect", "structure", "geometry", "material", "deliver")
+#: 生产流程的阶段判定：工具 -> 阶段（内置默认表，见 :mod:`..workflow_stages`）。
+_STAGE_OF_TOOL = DEFAULT_STAGE_OF_TOOL
 
 
-def _stages(record: SessionRecord) -> list[str]:
+def production_stage_map(task: BenchmarkTask | None = None, record: SessionRecord | None = None) -> dict[str, str]:
+    """本次评测使用的阶段映射。
+
+    合并顺序：内置默认 < 工具规格自报（``ToolSpec.stage``）< 任务登记（``input.stages``）。
+    外部编排工具（GSBlender 等）的名字不在默认表里时，由任务登记或 Agent 在调用里
+    用 ``stage`` 声明补齐——评测器不认识具体工具名也能正确判定阶段。
+    """
+    # 工具自报（ToolSpec.stage）优先于内置默认；任务登记再覆盖它。
+    # ``record.task_stage_map`` 已经合并过工具自报，不能再当作 override 传进来——
+    # 那样会把内置默认表整体抬到最高优先级。
+    tool_stages = getattr(record, "tool_stage_map", None) or {}
+    return stage_map_for(task, tool_stages)
+
+
+def _stages(record: SessionRecord, mapping: dict[str, str] | None = None) -> list[str]:
     out = []
     for call in record.calls:
         if call.blocked:
             continue
-        stage = _STAGE_OF_TOOL.get(call.tool)
+        stage = stage_for_call(call, mapping) or _raw_declared_stage(call)
         if stage and (not out or out[-1] != stage):
             out.append(stage)
     return out
+
+
+def _raw_declared_stage(call: object) -> str | None:
+    """调用里声明了、但不在标准词表里的阶段：保留原文，便于排查拼写与词表缺口。"""
+    declared = getattr(call, "stage", None)
+    if isinstance(declared, str) and declared.strip():
+        return declared.strip().lower()
+    return None
+
+
+def _unmapped_tools(record: SessionRecord, mapping: dict[str, str]) -> list[str]:
+    """调用了但阶段无法判定的工具（外部工具没登记、也没在调用里声明阶段）。
+
+    不计分，只写进指标：接入新的编排工具时，这是「词表没对齐」最直接的信号。
+    """
+    seen: list[str] = []
+    for call in record.calls:
+        if call.blocked or call.tool in seen:
+            continue
+        if stage_for_call(call, mapping) is None:
+            seen.append(call.tool)
+    return seen
 
 
 def _workflow_order(stages: list[str], required: list[str]) -> float:
@@ -150,10 +165,11 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
             metrics[f"{stage}_threshold"] = threshold
         metrics["stage_gate_values"] = gate_values
 
-        stages = _stages(record)
+        stages = _stages(record, production_stage_map(task, record))
         required_stages = list(options.get("required_stages") or stage_gates.keys())
         metrics["workflow_stages"] = stages
         metrics["workflow_order"] = _workflow_order(stages, required_stages)
+        metrics["workflow_unmapped_tools"] = _unmapped_tools(record, production_stage_map(task, record))
         delivery = deliverable_completeness(record, task)
         metrics["deliverable_completeness"] = delivery["deliverable_completeness"]
         metrics["missing_deliverables"] = delivery["missing"]
@@ -292,9 +308,11 @@ class QualityAuditEvaluator(BaseEvaluator):
         budget = int(task.constraints.max_tool_calls or options.get("max_tool_calls", 40))
         metrics["tool_calls"] = record.stats.tool_calls
         metrics["budget_gate"] = 1.0 if record.stats.tool_calls <= budget else 0.0
-        stages = _stages(record)
+        stage_map = production_stage_map(task, record)
+        stages = _stages(record, stage_map)
         metrics["workflow_stages"] = stages
         metrics["workflow_order"] = _workflow_order(stages, ["diagnose", "geometry", "deliver"])
+        metrics["workflow_unmapped_tools"] = _unmapped_tools(record, stage_map)
         metrics["recovery_reproducibility"] = 1.0 if record.recoverable_failures == 0 else record.recovered_failures / record.recoverable_failures
 
         repair_quality = float(metrics.get("artifact_removal", 0.0))

@@ -436,8 +436,7 @@ class BenchmarkRunner:
             "options": _jsonable(getattr(agent, "public_options", lambda: None)()),
         }
         recorder.set_agent(info)
-        allowed = self._tool_names(task, agent)
-        tools = build_toolset(allowed)
+        tools = self._toolset_for(task, agent)
         timeout = task.constraints.time_limit_s or self.config.task_timeout_s
         session = AgentSession(
             task_id=task.task_id,
@@ -482,7 +481,7 @@ class BenchmarkRunner:
                 outcome.error = f"{len(unexpected)} tool call(s) failed"
         finally:
             try:
-                record = session.finish(final_output, failure=failure)
+                record = session.finish(final_output, failure=failure, task=task)
             except Exception as exc:  # pragma: no cover - 防御
                 record = session.finish(final_output, failure={"type": "session", "message": str(exc)})
             if session.artifact_dir is not None:
@@ -542,6 +541,22 @@ class BenchmarkRunner:
         if allowed:
             return list(allowed)
         return list(build_toolset())
+
+    def _toolset_for(self, task: BenchmarkTask, agent: Any) -> dict[str, Any]:
+        """工具集：Agent 声明了工具源（如 GSBlender）就用它的注册表，否则用内置工具。
+
+        ``allowed_tools`` 对两者一视同仁：外部工具源只暴露任务允许的工具；
+        校验仍由 :class:`AgentSession` 完成（被拒绝的调用同样计入 ``max_tool_calls``）。
+        """
+        from ..agents.base import tool_source_of, toolset_from_source
+
+        allowed = task.constraints.allowed_tools
+        source = tool_source_of(agent)
+        if source is not None:
+            tools = toolset_from_source(source, list(allowed) if allowed else None)
+            if tools:
+                return tools
+        return build_toolset(list(allowed) if allowed else None)
 
     def _drive_agent(self, agent: Any, task: BenchmarkTask, session: AgentSession) -> Any:
         from ..agents.base import AgentResponse, AgentToolProxy, ObservationPayload

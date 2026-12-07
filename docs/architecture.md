@@ -11,6 +11,7 @@ GSBlender-Benchmark/
 │   │   ├── gaussian.py       # GaussianAsset / AssetView / GroundTruthView / 版本快照
 │   │   ├── assets.py         # AssetLibrary（asset_id → 磁盘资产）
 │   │   ├── session.py        # AgentSession：工具调用、预算、观察、日志
+│   │   ├── stages.py         # 生产阶段词表：工具 → 阶段（可登记、可按调用声明）
 │   │   ├── tools.py          # 内置工具集
 │   │   ├── render.py         # 确定性 numpy 渲染器 + GSBlender 后端封装
 │   │   ├── runner.py         # BenchmarkRunner：单任务/任务集/完整、超时、隔离、续跑
@@ -18,6 +19,7 @@ GSBlender-Benchmark/
 │   │   ├── production_assets.py  # 生产资产（P01–P16 / G01–G05）的确定性生成器 + GT
 │   │   └── reference.py      # P15 参考设计图渲染
 │   ├── agents/               # BenchmarkAgent 接口、适配器、Baseline
+│   │   └── gsblender_tools.py # GSBlender TOOL_SPECS → ToolSpec 适配层（名称/参数/权限）
 │   ├── evaluators/           # 统一指标 + 通用 Evaluator + production/（生产任务）
 │   │   ├── metrics.py
 │   │   ├── gaussian/         # 选择 / 属性 / 几何 / 安全
@@ -84,6 +86,21 @@ GSBlender-Benchmark/
 接入 GSBlender 时把同名工具换成 SDK/MCP 实现即可，Agent 与 Evaluator 不用改。
 numpy 渲染器是简化 BRDF 的 splatting，**不适合拿来发布外观质量榜单**——正式评测应使用
 `configs/renderers/irgs.yaml`，两者返回相同 payload 结构。
+
+**2.1 外部编排工具（GSBlender）的接入边界**
+
+Benchmark 内置 24 个工具，GSBlender 有 300+ 个。两者不是同一套注册表，对接点固定在三处：
+
+| 维度 | Benchmark | GSBlender | 换算位置 |
+| --- | --- | --- | --- |
+| 名称 | `TOOL_REGISTRY` | `TOOL_SPECS` | `NAME_ALIASES`（常用语义对齐）+ 原名保留 |
+| 参数 | `ToolSpec.parameters`（JSON schema） | SDK 函数签名 | `schema_from_signature` + `ArgumentAdapter` |
+| 写权限 | `mutating` / `requires_write` | `mutates`（安全层另有 destructive 分类） | `ToolSpec.read_only` / `reversible` |
+| 阶段 | 内置 24 个工具的工具→阶段表 | 无 | `DEFAULT_STAGE_OF_TOOL` + `group` 默认表 + 任务登记 + 调用声明 |
+
+Agent 通过 `tool_source` 声明自己的注册表，Runner、重放与评测都用同一来源构建工具集
+（见 [agent_adapter.md](agent_adapter.md#7-接入外部编排工具gsblender)）。权限、预算与只读
+仍由 `AgentSession` 统一执行，因此**被拒绝的调用同样计入 `max_tool_calls`**。
 
 **3. Evaluator 只读**
 
