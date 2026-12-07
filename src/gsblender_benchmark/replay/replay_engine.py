@@ -87,6 +87,9 @@ class ReplayEngine:
         初始资产。Exact Replay 会校验其哈希与原轨迹一致。
     agent_factory : Callable[[], Any] | None
         Agent 模式使用。
+    tool_source : Any
+        外部工具源（GSBlender 等）。未提供时从 ``agent_factory()`` 声明的工具源取，
+        因此接入的编排工具在重放里与正式运行使用同一套工具注册与权限标注。
     """
 
     def __init__(
@@ -98,6 +101,7 @@ class ReplayEngine:
         renderer: Any = None,
         artifact_dir: str | Path | None = None,
         seed: int | None = None,
+        tool_source: Any = None,
     ) -> None:
         self.task = task
         self.asset = asset
@@ -105,6 +109,7 @@ class ReplayEngine:
         self.renderer = renderer or NumpyRenderer()
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
         self.seed = task.seed if seed is None else seed
+        self.tool_source = tool_source
 
     # ---- Exact Replay ---------------------------------------------------
     def restore_initial_state(self, trace: ReplayTrace) -> list[str]:
@@ -125,7 +130,7 @@ class ReplayEngine:
         recorder.set_agent({**trace.agent, "replay_of": trace.trace_id})
         recorder.deterministic = dict(trace.deterministic or {})
         allowed = self.task.constraints.allowed_tools
-        tools = build_toolset(list(allowed) if allowed else None)
+        tools = self._toolset(list(allowed) if allowed else None, trace)
         session = AgentSession(
             task_id=self.task.task_id,
             asset=self.asset,
@@ -169,7 +174,7 @@ class ReplayEngine:
             results.append(step)
             if on_step is not None:
                 on_step(step)
-        record = session.finish(self._final_output(trace))
+        record = session.finish(self._final_output(trace), task=self.task)
         replay_trace = recorder.build(record, result=None, final_output=self._final_output(trace))
         self._restore_camera_lighting(session, trace)  # 在 final 事件之后恢复，避免污染逐条对比
         evaluation = self._evaluate(record)
@@ -235,6 +240,24 @@ class ReplayEngine:
                 log.debug("final camera/lighting restore failed: %s", exc)
 
     # ---- Agent / Cross Replay ------------------------------------------
+    def _toolset(self, names: list[str] | None, trace: ReplayTrace | None = None) -> dict[str, Any]:
+        """重放用的工具集。
+
+        外部编排工具（GSBlender 等）的注册表在运行时才可用，且不在内置 ``TOOL_REGISTRY``
+        里；``tool_source`` 与 Runner 用的是同一个适配层。``exact_replay`` 不需要执行
+        工具，因此拿不到工具源时退回内置工具即可。
+        """
+        from ..agents.base import tool_source_of, toolset_from_source
+
+        source = self.tool_source
+        if source is None and self.agent_factory is not None:
+            try:
+                source = tool_source_of(self.agent_factory())
+            except Exception:  # 工具源拿不到不影响逐条重放（参数来自轨迹）
+                source = None
+        tools = toolset_from_source(source, names) if source is not None else None
+        return tools or build_toolset(names)
+
     def agent_replay(self, trace: ReplayTrace | None = None, *, agent_factory: Callable[[], Any] | None = None) -> ReplayOutcome:
         """用 Agent 重新决策（不重放参数）。返回的 trace 可以与原轨迹对比。"""
         factory = agent_factory or self.agent_factory

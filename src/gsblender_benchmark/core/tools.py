@@ -25,6 +25,8 @@ __all__ = [
     "all_tool_names",
     "default_tool_names",
     "READ_ONLY_TOOL_NAMES",
+    "MUTATING_TOOL_NAMES",
+    "DESTRUCTIVE_TOOL_NAMES",
     "LEGACY_ALIASES",
 ]
 
@@ -62,6 +64,9 @@ MUTATING_TOOL_NAMES = (
     "rollback",
 )
 
+#: 不可撤销的写工具（删除类）：``mutating=True, reversible=False``。
+DESTRUCTIVE_TOOL_NAMES = ("delete_gaussians",)
+
 #: 旧名字兼容（开发清单里的示例名）。
 LEGACY_ALIASES = {
     "select_by_region_id": "select_by_region_name",
@@ -78,7 +83,17 @@ def register_tool(
     mutating: bool = False,
     observed: bool = False,
     cost: float = 0.0,
+    reversible: bool | None = None,
+    stage: str | None = None,
 ) -> Callable[[Callable[[ToolContext, dict[str, Any]], Any]], Callable[[ToolContext, dict[str, Any]], Any]]:
+    """登记一个内置工具。
+
+    ``reversible`` 缺省时按 ``name`` 推断（见 :data:`DESTRUCTIVE_TOOL_NAMES`）；
+    ``stage`` 缺省时由 :data:`~.stages.DEFAULT_STAGE_OF_TOOL` 提供。
+    """
+    if reversible is None:
+        reversible = not (mutating and name in DESTRUCTIVE_TOOL_NAMES)
+
     def decorator(fn: Callable[[ToolContext, dict[str, Any]], Any]) -> Callable[[ToolContext, dict[str, Any]], Any]:
         TOOL_REGISTRY[name] = ToolSpec(
             name=name,
@@ -90,6 +105,8 @@ def register_tool(
             observed=observed,
             cost=cost,
             requires_write=mutating,
+            reversible=reversible,
+            stage=stage,
         )
         return fn
 
