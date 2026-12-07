@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from ..core.session import AgentSession, ToolResult
+from ..core.session import AgentSession, ToolResult, ToolSpec
 from ..core.task import AgentTaskView
 
 __all__ = [
@@ -32,6 +32,8 @@ __all__ = [
     "AgentToolProxy",
     "AgentRunError",
     "AgentCapabilities",
+    "tool_source_of",
+    "toolset_from_source",
 ]
 
 
@@ -133,6 +135,45 @@ class BenchmarkAgent(Protocol):
     def run(self, observation: ObservationPayload) -> Any: ...
 
     def finalize(self) -> Any: ...
+
+
+def tool_source_of(agent: Any) -> Any:
+    """取出 Agent 声明的工具源（可选协议成员 ``tool_source``）。
+
+    内置工具由 Benchmark 提供时 Agent 不需要声明；接入外部编排工具（GSBlender）
+    时，Agent 声明一个工具源对象即可，Runner / 重放 / 评测都按同一个来源构建工具集：
+
+    * 工具源对象，需提供 ``build_toolset(names=None) -> dict[str, ToolSpec]``，
+      例如 :class:`~gsblender_benchmark.agents.gsblender_tools.GSBlenderToolSource`；
+    * 工厂函数 / 可调用对象，返回上述工具源。
+
+    找不到时返回 ``None``，Runner 回落到内置 ``TOOL_REGISTRY``。
+    裸 dict 不算工具源：它没有名字解析与权限标注，误当工具集用会静默丢失约束。
+    """
+    source = getattr(agent, "tool_source", None)
+    if source is None:
+        source = getattr(agent, "toolset", None)
+    if source is None:
+        return None
+    if callable(source) and not hasattr(source, "build_toolset"):
+        try:
+            source = source()
+        except TypeError:  # 需要参数的工厂不是工具源
+            return None
+    if hasattr(source, "build_toolset") or hasattr(source, "tools_for"):
+        return source
+    return None
+
+
+def toolset_from_source(source: Any, names: list[str] | None = None) -> dict[str, ToolSpec] | None:
+    """按工具源构建工具集；``names`` 为空表示该工具源的全部工具。无法构建时返回 ``None``。"""
+    if source is None:
+        return None
+    for method in ("build_toolset", "tools_for"):
+        fn = getattr(source, method, None)
+        if callable(fn):
+            return dict(fn(names) or {})
+    return None
 
 
 class AgentToolProxy:

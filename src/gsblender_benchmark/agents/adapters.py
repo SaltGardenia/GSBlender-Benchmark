@@ -115,12 +115,15 @@ class PythonAgentAdapter(_AdapterBase):
         model: str | None = None,
         framework: str | None = None,
         capabilities: AgentCapabilities | None = None,
+        tool_source: Any = None,
     ) -> None:
         self.target = target
         self.name = name or getattr(target, "name", type(target).__name__)
         self.model = model or getattr(target, "model", None) or getattr(target, "model_name", None)
         self.framework = framework or getattr(target, "framework", "python")
         self.capabilities = capabilities or getattr(target, "capabilities", AgentCapabilities())
+        # 外部编排工具（GSBlender / MCP）的工具源：Runner 按它构建工具集，权限与阶段标注随之生效。
+        self.tool_source = tool_source if tool_source is not None else getattr(target, "tool_source", None)
         self._last_final = None
 
     def initialize(self, task: Any, tools: list[dict[str, Any]]) -> None:
@@ -170,9 +173,13 @@ class GSBlenderSDKAgent(PythonAgentAdapter):
     ``set_material``）。适配器会把工具代理转交给它，使 Agent 代码可以直接调用 SDK。
     """
 
-    def __init__(self, sdk_factory: Callable[[], Any], **kwargs: Any) -> None:
-        self.sdk_factory = sdk_factory
-        target = sdk_factory()
+    def __init__(self, sdk_factory: Callable[[], Any] | None = None, target: Any = None, **kwargs: Any) -> None:
+        # ``sdk_factory`` 每次运行新建 SDK 会话；复用同一个 SDK 实例（如 GSBlender
+        # ``workdir`` 长会话）时直接传 ``target=``，避免 Runner 新建工厂把状态丢掉。
+        if target is None:
+            if sdk_factory is None:
+                raise TypeError("GSBlenderSDKAgent requires sdk_factory or target")
+            target = sdk_factory()
         kwargs.setdefault("name", getattr(target, "name", None) or "gsblender-sdk")
         super().__init__(target, framework="gsblender-sdk", **kwargs)
         self.capabilities = AgentCapabilities(supports_sdk=True)

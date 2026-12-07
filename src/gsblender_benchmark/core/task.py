@@ -183,6 +183,11 @@ class TaskInput:
 
     这里是唯一会被传给 Agent 的数据来源，因此严禁放入任何 GT 字段。
     ``deliverables`` 只描述「要交什么」，不包含任何正确数值。
+
+    ``stages`` 是该任务对生产阶段词表的登记，例如
+    ``[{"tool": "diagnose_scene", "stage": "diagnose"}, {"tool": "render_rgb", "stage": "inspect"}]``
+    （也接受 ``{"diagnose_scene": "diagnose"}`` 与 ``{"diagnose": ["diagnose_scene"]}``）。
+    它只影响 Grand Challenge 的 workflow order 判定，不泄漏任何 GT。
     """
 
     instruction: str
@@ -190,6 +195,7 @@ class TaskInput:
     camera: dict[str, Any] = field(default_factory=dict)
     lighting: dict[str, Any] = field(default_factory=dict)
     deliverables: list[Any] = field(default_factory=list)
+    stages: Any = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -202,6 +208,7 @@ class TaskInput:
             out["lighting"] = copy.deepcopy(self.lighting)
         if self.deliverables:
             out["deliverables"] = copy.deepcopy(self.deliverables)
+        # 阶段登记只是评分口径，不是 Agent 的输入：不放进 agent_view。
         out.update(copy.deepcopy(self.extra))
         return _coerce_jsonable(out)
 
@@ -214,12 +221,14 @@ class TaskInput:
         camera = unknown.pop("camera", {}) or {}
         lighting = unknown.pop("lighting", {}) or {}
         deliverables = unknown.pop("deliverables", []) or []
+        stages = unknown.pop("stages", []) or []
         return cls(
             instruction=instruction,
             images=list(images),
             camera=dict(camera),
             lighting=dict(lighting),
             deliverables=list(deliverables),
+            stages=stages,
             extra=unknown,
         )
 
@@ -398,6 +407,7 @@ class BenchmarkTask:
             evaluation_mode=self.evaluation_mode.value,
             variant=self.variant.value,
             spec_id=self.spec_id,
+            stages=copy.deepcopy(self.input.stages),
         )
 
     def non_target_view(self) -> dict[str, Any]:
@@ -427,6 +437,9 @@ class BenchmarkTask:
             "expected_output": copy.deepcopy(self.expected_output),
             "evaluation": self.evaluation.to_dict(),
         }
+        if self.input.stages:
+            # 阶段登记写回 input，数据集校验与回放都能看到评分口径。
+            out["input"]["stages"] = copy.deepcopy(self.input.stages)
         if include_ground_truth:
             out["ground_truth"] = copy.deepcopy(self.ground_truth)
         for key, value in self.extra.items():
@@ -507,6 +520,8 @@ class AgentTaskView:
     evaluation_mode: str
     variant: str = Variant.CLEAN.value
     spec_id: str | None = None
+    #: 生产阶段词表登记（不含 GT，只说明「这类工具算哪个阶段」）。
+    stages: Any = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -523,6 +538,7 @@ class AgentTaskView:
             "evaluation_mode": self.evaluation_mode,
             "variant": self.variant,
             "spec_id": self.spec_id,
+            "stages": copy.deepcopy(self.stages),
         }
 
 
