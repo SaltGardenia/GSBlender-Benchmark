@@ -103,7 +103,10 @@
       "base"
     ],
     "max_tool_calls": 44,
-    "time_limit_s": 440.0
+    "time_limit_s": 440.0,
+    "forbidden_tools": [
+      "rollback"
+    ]
   },
   "expected_output": {
     "type": "production_deliverables",

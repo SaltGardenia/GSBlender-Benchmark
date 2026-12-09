@@ -435,3 +435,63 @@ def test_grand_challenge_marks_crashed_part_as_zero_and_fails(monkeypatch):
     assert result.metrics["part_errors"], "崩溃没有被记录"
     assert result.metrics["part_scores"]["repair"] == 0.0
     assert result.passed is False
+
+
+# ------------------------------------------------------------- M3：可观测
+
+
+def test_report_surfaces_internal_evaluator_errors():
+    """评测器崩溃不能只体现在「分低」上。
+
+    崩溃的任务既不是 ``failed`` 也不带 reason，报告里和「模型做得差」长得一样。
+    ``ScoreBoard.evaluator_errors`` 把它单独列出来，归因才有依据。
+    """
+    from gsblender_benchmark.core.runner import TaskOutcome
+    from gsblender_benchmark.reports.metrics import compute_scores
+
+    task = _gc_task("g01")
+    broken = EvaluationResult(
+        task_id=task.task_id,
+        evaluator="production_grand_challenge",
+        metrics={"parts": {}, "part_errors": {"repair": "RuntimeError: kaboom"}},
+        primary_metric="structural_score",
+        score=0.0,
+        passed=False,
+    )
+    clean = EvaluationResult(task_id="p01", evaluator="x", metrics={}, primary_metric="s", score=1.0, passed=True)
+    board = compute_scores(
+        [TaskOutcome(task=task, status="ok", result=broken), TaskOutcome(task=task, status="ok", result=clean)]
+    )
+
+    assert board.evaluator_errors == {task.task_id: {"repair": "RuntimeError: kaboom"}}
+    assert board.to_dict()["evaluator_errors"][task.task_id]["repair"] == "RuntimeError: kaboom"
+
+
+def test_grand_challenge_evaluation_is_reproducible():
+    """同一份 record 跑两次必须得到完全相同的分数与指标。
+
+    grand challenge 汇总了 4 个子评测，任何一个引入随机性或依赖遍历顺序
+    都会让同一个 Agent 跑出不同结论——评测结论必须是确定性的。
+    """
+    task = _gc_task("g02")
+    record = _gc_record(task)
+    asset = build_asset(task.asset_id)
+
+    first = build_evaluator(task.evaluation.evaluator, task.evaluation.options).evaluate(task, record, asset=asset)
+    second = build_evaluator(task.evaluation.evaluator, task.evaluation.options).evaluate(task, record, asset=asset)
+
+    assert first.score == second.score
+    assert first.passed == second.passed
+    assert first.metrics["part_scores"] == second.metrics["part_scores"]
+
+
+def test_every_task_forbids_rollback():
+    """所有任务都禁止 ``rollback``：它让 Agent 能撤回自己的编辑。
+
+    允许撤销的话，改坏了回滚一次就能让 UMR/结构检查看不到痕迹，
+    「做过什么」这件事就无法从会话记录里判定。
+    """
+    for path in sorted(TASKS.rglob("*.json")):
+        task = BenchmarkTask.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        assert "rollback" in task.constraints.forbidden_tools, task.task_id
+        assert not task.constraints.tool_allowed("rollback"), task.task_id

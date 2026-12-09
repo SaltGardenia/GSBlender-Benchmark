@@ -96,7 +96,10 @@
     "target_regions": [],
     "non_target_regions": [],
     "max_tool_calls": 30,
-    "time_limit_s": 300.0
+    "time_limit_s": 300.0,
+    "forbidden_tools": [
+      "rollback"
+    ]
   },
   "expected_output": {
     "type": "production_deliverables",

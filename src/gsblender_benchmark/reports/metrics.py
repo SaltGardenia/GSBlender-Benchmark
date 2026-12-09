@@ -129,6 +129,9 @@ class ScoreBoard:
     failure_reasons: dict[str, int] = field(default_factory=dict)
     #: 各终态的任务数。
     status_counts: dict[str, int] = field(default_factory=dict)
+    #: 评测器自身崩溃：``task_id -> {位置: 错误信息}``。子评测器抛异常时任务不会
+    #: 变成 ``failed``，分数却因此偏低——不在报告里显式列出来就会被当成「模型做得差」。
+    evaluator_errors: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -146,6 +149,7 @@ class ScoreBoard:
             "dimensions": self.dimensions,
             "failure_reasons": dict(self.failure_reasons),
             "status_counts": dict(self.status_counts),
+            "evaluator_errors": {k: dict(v) for k, v in self.evaluator_errors.items()},
         }
 
 
@@ -269,7 +273,35 @@ def compute_scores(
         dimensions=dimensions,
         failure_reasons=_count_by(outcomes, "reason", fallback=_reason_of),
         status_counts=_count_by(outcomes, "status"),
+        evaluator_errors=_evaluator_errors(outcomes),
     )
+
+
+def _evaluator_errors(outcomes: Iterable[Any]) -> dict[str, dict[str, str]]:
+    """收集评测器自身抛出的异常（含 grand challenge 的子评测）。
+
+    这类错误不会把任务判成 ``failed``——分数只是偏低。若不单独列出，报告里
+    看起来和「模型没做好」完全一样，归因就无从谈起。
+    """
+    found: dict[str, dict[str, str]] = {}
+    for outcome in outcomes:
+        result = getattr(outcome, "result", None)
+        if result is None:
+            continue
+        errors: dict[str, str] = {}
+        details = getattr(result, "details", None)
+        if isinstance(details, dict):
+            if details.get("evaluator_error"):
+                errors[""] = str(details["evaluator_error"])
+            for part, message in dict(details.get("evaluator_errors") or {}).items():
+                errors[str(part)] = str(message)
+        metrics = getattr(result, "metrics", None)
+        if isinstance(metrics, dict):
+            for part, message in dict(metrics.get("part_errors") or {}).items():
+                errors.setdefault(str(part), str(message))
+        if errors:
+            found[str(outcome.task.task_id)] = errors
+    return dict(sorted(found.items()))
 
 
 def _reason_of(outcome: Any) -> str:
