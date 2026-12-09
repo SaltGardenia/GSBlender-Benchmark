@@ -407,6 +407,7 @@ class BenchmarkRunner:
         dataset: Any | None = None,  # Datasets.Dataset；用 Any 避免 core <-> datasets 循环
         library: AssetLibrary | None = None,
         renderer: Any = None,
+        mask_projector: Any = None,
     ) -> None:
         from ..datasets import Dataset  # 延迟导入，避免 core <-> datasets 循环
 
@@ -421,6 +422,8 @@ class BenchmarkRunner:
         )
         self.library = library or self.dataset.library
         self.renderer = renderer or (None if self.config.renderer == "blender" else NumpyRenderer(self.config.render_settings))
+        #: 传给会话的 2D 掩码后端；未注入时 select_by_mask 会返回可解释的错误而不是死掉。
+        self.mask_projector = mask_projector
         self.run_id = _safe_run_id(self.config.run_name or time.strftime("run-%Y%m%d-%H%M%S"))
         # run root 必须唯一且绝对：相对路径会随当前工作目录漂移，同一 config
         # 在不同目录下跑出两套互不相认的 run，续跑和报告都会错位。
@@ -570,6 +573,7 @@ class BenchmarkRunner:
             constraints=task.constraints,
             artifact_dir=(self.run_dir / "artifacts" / task.task_id) if self.config.record_images else None,
             renderer=self.renderer,
+            mask_projector=self.mask_projector,
             deadline=time.time() + timeout,
             max_tool_calls=self.config.max_tool_calls,
             max_observations=self.config.max_observations,

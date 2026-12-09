@@ -423,6 +423,7 @@ class AgentSession:
         constraints: Any = None,
         artifact_dir: str | Path | None = None,
         renderer: Callable[..., dict[str, Any]] | None = None,
+        mask_projector: Callable[[dict[str, Any]], Any] | None = None,
         deadline: float | None = None,
         max_tool_calls: int | None = None,
         max_observations: int | None = None,
@@ -438,6 +439,9 @@ class AgentSession:
         self.constraints = constraints
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
         self.renderer = renderer
+        #: 2D 掩码投影后端，供 ``select_by_mask`` 使用。为 ``None`` 时该工具会明确报错
+        #: （此前没有任何赋值入口，导致这个工具永远是死的）。
+        self.mask_projector = mask_projector
         self.deadline = deadline
         self.max_tool_calls = max_tool_calls if max_tool_calls is not None else getattr(constraints, "max_tool_calls", None)
         self.max_observations = max_observations

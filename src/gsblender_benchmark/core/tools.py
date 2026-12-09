@@ -48,6 +48,7 @@ READ_ONLY_TOOL_NAMES = (
     "render_view",
     "list_views",
     "observe",
+    "publish_deliverable",
 )
 
 #: 写工具，read_only 任务会被拒绝。
@@ -173,7 +174,17 @@ def describe_asset(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 @register_tool(
     "get_stats",
     "Return statistics (count, bounds, mean opacity) of the whole asset or the current selection.",
-    {"type": "object", "properties": {"scope": {"type": "string", "enum": ["asset", "selection"]}}},
+    {
+        "type": "object",
+        "properties": {
+            "scope": {
+                "type": "string",
+                "enum": ["asset", "selection"],
+                "default": "asset",
+                "description": "Which gaussians to measure; defaults to 'asset'.",
+            }
+        },
+    },
     category="understanding",
 )
 def get_stats(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -202,8 +213,11 @@ def get_stats(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     {
         "type": "object",
         "properties": {
-            "conditions": {"type": "object"},
-            "count_only": {"type": "boolean", "default": False},
+            "conditions": {
+                "type": "object",
+                "description": "Attribute predicates, e.g. {'opacity_gte': 0.5, 'y_le': 0.0}.",
+            },
+            "count_only": {"type": "boolean", "default": False, "description": "Return only the count."},
         },
         "required": ["conditions"],
     },
@@ -234,7 +248,13 @@ def query_gaussians(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     "Select every gaussian whose semantic region label equals one of the given names.",
     {
         "type": "object",
-        "properties": {"names": {"type": "array", "items": {"type": "string"}}},
+        "properties": {
+            "names": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Region labels to select, e.g. ['handle'].",
+            }
+        },
         "required": ["names"],
     },
     category="selection",
@@ -251,7 +271,23 @@ def select_by_region_name(ctx: ToolContext, args: dict[str, Any]) -> dict[str, A
     "Select all gaussians whose centers fall inside an axis-aligned box (world space).",
     {
         "type": "object",
-        "properties": {"min": {"type": "array"}, "max": {"type": "array"}, "pad": {"type": "number", "default": 0.0}},
+        "properties": {
+            "min": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Lower corner [x, y, z] in world space.",
+            },
+            "max": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Upper corner [x, y, z] in world space.",
+            },
+            "pad": {"type": "number", "default": 0.0, "description": "Grow the box by this much on every axis."},
+        },
         "required": ["min", "max"],
     },
     category="selection",
@@ -273,13 +309,20 @@ def select_by_bbox(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     {
         "type": "object",
         "properties": {
-            "min_opacity": {"type": "number"},
-            "max_opacity": {"type": "number"},
-            "attribute": {"type": "string"},
-            "min_value": {"type": "number"},
-            "max_value": {"type": "number"},
-            "mask_path": {"type": "string"},
+            "min_opacity": {"type": "number", "description": "Inclusive lower opacity bound."},
+            "max_opacity": {"type": "number", "description": "Inclusive upper opacity bound."},
+            "attribute": {"type": "string", "description": "Scalar attribute to threshold on."},
+            "min_value": {"type": "number", "description": "Inclusive lower bound for 'attribute'."},
+            "max_value": {"type": "number", "description": "Inclusive upper bound for 'attribute'."},
+            "mask_path": {"type": "string", "description": "Path to a 2D mask projected through a camera."},
         },
+        # 所有过滤器都是可选的，但一个都不给就什么也选不出来。
+        "anyOf": [
+            {"required": ["min_opacity"]},
+            {"required": ["max_opacity"]},
+            {"required": ["attribute"]},
+            {"required": ["mask_path"]},
+        ],
     },
     category="selection",
 )
@@ -300,9 +343,12 @@ def select_by_mask(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     {
         "type": "object",
         "properties": {
-            "attribute": {"type": "string"},
-            "min": {"type": "number"},
-            "max": {"type": "number"},
+            "attribute": {
+                "type": "string",
+                "description": "Scalar attribute name: opacity, roughness, metallic or scale.",
+            },
+            "min": {"type": "number", "description": "Inclusive lower bound."},
+            "max": {"type": "number", "description": "Inclusive upper bound."},
         },
         "required": ["attribute"],
     },
@@ -322,11 +368,19 @@ def select_by_threshold(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any
     {
         "type": "object",
         "properties": {
-            "seeds": {"type": "array", "items": {"type": "integer"}},
-            "k": {"type": "integer", "default": 8},
-            "radius": {"type": "number"},
-            "normal_tolerance_deg": {"type": "number"},
+            "seeds": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "Gaussian indices to grow from (required).",
+            },
+            "k": {"type": "integer", "default": 8, "description": "kNN degree of the connectivity graph."},
+            "radius": {"type": "number", "description": "Optional hard distance cutoff for edges."},
+            "normal_tolerance_deg": {
+                "type": "number",
+                "description": "Reject edges whose normals differ by more than this angle.",
+            },
         },
+        "required": ["seeds"],
     },
     category="selection",
 )
@@ -377,12 +431,28 @@ def get_selection_info(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     {
         "type": "object",
         "properties": {
-            "albedo": {"type": "array", "items": {"type": "number"}},
-            "roughness": {"type": "number"},
-            "metallic": {"type": "number"},
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "albedo": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Base color [r, g, b], each in [0, 1].",
+            },
+            "roughness": {"type": "number", "description": "Roughness in [0, 1]."},
+            "metallic": {"type": "number", "description": "Metallic in [0, 1]."},
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Apply to the current selection."},
         },
+        # 运行时要求「至少给一个材质字段」且靠 ensure_selection 取选区，
+        # 两者合并进一条 anyOf（多条 anyOf 会互相覆盖）。
+        "anyOf": [
+            {"required": ["albedo", "indices"]},
+            {"required": ["albedo", "use_current_selection"]},
+            {"required": ["roughness", "indices"]},
+            {"required": ["roughness", "use_current_selection"]},
+            {"required": ["metallic", "indices"]},
+            {"required": ["metallic", "use_current_selection"]},
+        ],
     },
     category="material",
     mutating=True,
@@ -425,12 +495,20 @@ def set_material(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "region": {"type": "string"},
-            "albedo": {"type": "array", "items": {"type": "number"}},
-            "roughness": {"type": "number"},
-            "metallic": {"type": "number"},
+            "region": {"type": "string", "description": "Semantic region label, e.g. 'handle'."},
+            "albedo": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Base color [r, g, b], each in [0, 1].",
+            },
+            "roughness": {"type": "number", "description": "Roughness in [0, 1]."},
+            "metallic": {"type": "number", "description": "Metallic in [0, 1]."},
         },
         "required": ["region"],
+        # 同 set_material：光给 region 不给材质字段是没有意义的调用。
+        "anyOf": [{"required": ["albedo"]}, {"required": ["roughness"]}, {"required": ["metallic"]}],
     },
     category="material",
     mutating=True,
@@ -446,7 +524,17 @@ def set_material_by_region(ctx: ToolContext, args: dict[str, Any]) -> ToolResult
 @register_tool(
     "get_material",
     "Read mean PBR parameters of the current selection or the whole asset.",
-    {"type": "object", "properties": {"scope": {"type": "string", "enum": ["asset", "selection"]}}},
+    {
+        "type": "object",
+        "properties": {
+            "scope": {
+                "type": "string",
+                "enum": ["asset", "selection"],
+                "default": "selection",
+                "description": "Which gaussians to read; defaults to 'selection' (unlike get_stats).",
+            }
+        },
+    },
     category="material",
 )
 def get_material(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -472,7 +560,26 @@ def get_material(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     "Restore the material parameters of the selection (or whole asset) to an earlier asset version.",
     {
         "type": "object",
-        "properties": {"version": {"type": "integer"}, "scope": {"type": "string", "enum": ["asset", "selection"]}},
+        "properties": {
+            # 缺省是 0，而 0 几乎必然不是一个存在的快照版本；标成 required 才不会让模型漏传。
+            "version": {"type": "integer", "description": "Source asset version to restore material from."},
+            "scope": {
+                "type": "string",
+                "enum": ["asset", "selection"],
+                "default": "asset",
+                "description": "Which gaussians to restore; defaults to 'asset'.",
+            },
+            "indices": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "Explicit gaussian indices; only used when scope='selection'.",
+            },
+            "use_current_selection": {
+                "type": "boolean",
+                "description": "Restore the current selection; only used when scope='selection'.",
+            },
+        },
+        "required": ["version"],
     },
     category="material",
     mutating=True,
@@ -510,11 +617,19 @@ def restore_material(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "offset": {"type": "array", "items": {"type": "number"}},
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "offset": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Translation [dx, dy, dz] in world space.",
+            },
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Move the current selection."},
         },
         "required": ["offset"],
+        # 与 delete_gaussians 同一套选区规则：显式 indices 或当前选区，二者必居其一。
+        "anyOf": [{"required": ["indices"]}, {"required": ["use_current_selection"]}],
     },
     category="geometry",
     mutating=True,
@@ -537,12 +652,39 @@ def translate_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "pivot": {"type": "array", "items": {"type": "number"}},
-            "rotation_vector": {"type": "array", "items": {"type": "number"}},
-            "quaternion": {"type": "array", "items": {"type": "number"}},
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "pivot": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Rotation pivot [x, y, z]; defaults to the origin.",
+            },
+            "rotation_vector": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Axis-angle vector (Rodrigues); its length is the angle in radians.",
+            },
+            "quaternion": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "Rotation quaternion (w, x, y, z).",
+            },
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Rotate the current selection."},
         },
+        # 运行时是「rotation_vector / quaternion 二选一」，不写进 schema 就只能靠模型猜。
+        # 选区来源混进同一条 anyOf；再加一条会整体覆盖掉这一条。与 delete_gaussians 规则一致：
+        # 要么给 indices，要么沿用当前选区（API 调用场景需要显式置 true）。
+        "anyOf": [
+            {"required": ["rotation_vector", "indices"]},
+            {"required": ["rotation_vector", "use_current_selection"]},
+            {"required": ["quaternion", "indices"]},
+            {"required": ["quaternion", "use_current_selection"]},
+        ],
     },
     category="geometry",
     mutating=True,
@@ -596,13 +738,27 @@ def rotate_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "factor": {"type": "number"},
-            "factors": {"type": "array", "items": {"type": "number"}},
-            "pivot": {"type": "array", "items": {"type": "number"}},
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "factor": {"type": "number", "description": "Uniform scale factor (> 0)."},
+            "factors": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Per-axis factors [sx, sy, sz] (> 0); overrides 'factor'.",
+            },
+            "pivot": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Scaling pivot [x, y, z]; defaults to the origin.",
+            },
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Scale the current selection."},
         },
         "required": ["factor"],
+        # 与 delete_gaussians 同一套选区规则：显式 indices 或当前选区，二者必居其一。
+        "anyOf": [{"required": ["indices"]}, {"required": ["use_current_selection"]}],
     },
     category="geometry",
     mutating=True,
@@ -638,9 +794,11 @@ def scale_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Delete the current selection."},
         },
+        # 两种选区来源至少要给一个，否则调用必然失败。
+        "anyOf": [{"required": ["indices"]}, {"required": ["use_current_selection"]}],
     },
     category="geometry",
     mutating=True,
@@ -669,11 +827,19 @@ def delete_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "offset": {"type": "array", "items": {"type": "number"}},
-            "indices": {"type": "array", "items": {"type": "integer"}},
-            "use_current_selection": {"type": "boolean"},
+            "offset": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Translation applied to the copies, [dx, dy, dz].",
+            },
+            "indices": {"type": "array", "items": {"type": "integer"}, "description": "Explicit gaussian indices."},
+            "use_current_selection": {"type": "boolean", "description": "Duplicate the current selection."},
         },
         "required": ["offset"],
+        # 与 delete_gaussians 同一套选区规则：显式 indices 或当前选区，二者必居其一。
+        "anyOf": [{"required": ["indices"]}, {"required": ["use_current_selection"]}],
     },
     category="geometry",
     mutating=True,
@@ -704,7 +870,7 @@ def duplicate_gaussians(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 @register_tool(
     "commit_edit",
     "Commit the current in-memory edits as a new asset version.",
-    {"type": "object", "properties": {"reason": {"type": "string"}}},
+    {"type": "object", "properties": {"reason": {"type": "string", "description": "Free-text commit reason."}}},
     category="transaction",
     mutating=True,
 )
@@ -716,7 +882,13 @@ def commit_edit(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 @register_tool(
     "rollback",
     "Roll the asset back to a previously committed version.",
-    {"type": "object", "properties": {"version": {"type": "integer"}}, "required": ["version"]},
+    {
+        "type": "object",
+        "properties": {
+            "version": {"type": "integer", "description": "Target asset version; must be a committed version."}
+        },
+        "required": ["version"],
+    },
     category="transaction",
     mutating=True,
 )
@@ -741,11 +913,15 @@ def rollback(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     {
         "type": "object",
         "properties": {
-            "camera": {"type": "object"},
-            "lighting": {"type": "object"},
-            "render_settings": {"type": "object"},
-            "save_as": {"type": "string"},
+            "camera": {"type": "object", "description": "Camera spec, e.g. {'eye': [x,y,z], 'look_at': [x,y,z]}."},
+            "lighting": {"type": "object", "description": "Lighting spec, e.g. {'type': 'hdri', 'intensity': 1.0}."},
+            "render_settings": {"type": "object", "description": "Resolution / samples / background overrides."},
+            "save_as": {
+                "type": "string",
+                "description": "Deliverable name; keeps this render as a deliverable artifact.",
+            },
         },
+        # camera 可省略：渲染器自己决定默认机位，空 camera 是合法输入。
     },
     category="observation",
     observed=True,
@@ -780,7 +956,13 @@ def render_view(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 @register_tool(
     "observe",
     "Alias of render_view that also returns the observed image payload.",
-    {"type": "object", "properties": {"camera": {"type": "object"}, "lighting": {"type": "object"}}},
+    {
+        "type": "object",
+        "properties": {
+            "camera": {"type": "object", "description": "Camera spec; defaults to the renderer's preset."},
+            "lighting": {"type": "object", "description": "Lighting spec; defaults to the renderer's preset."},
+        },
+    },
     category="observation",
     observed=True,
 )
