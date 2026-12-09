@@ -30,6 +30,12 @@ benchmark/datasets/annotations/*/
 !benchmark/datasets/**/README.md
 !benchmark/datasets/**/*.json
 
+# PLY 测试资产与预览图：只用脚本构建，仓库里仅保留 data/assets/README.md
+/data/*
+!data/assets/
+data/assets/*
+!data/assets/README.md
+
 # 大文件
 *.ply
 *.splat
