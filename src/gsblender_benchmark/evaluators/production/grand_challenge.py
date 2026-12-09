@@ -112,7 +112,17 @@ def _run_parts(parts: list[str], task: BenchmarkTask, record: SessionRecord, ass
             evaluator = EVALUATORS.get(part)(task.evaluation.options)
             results[part] = evaluator.evaluate(task, record, asset=asset)
         except Exception as exc:  # 单个子评测失败不能拖垮整个长流程任务
-            results[part] = EvaluationResult.skipped(task.task_id, part, f"{type(exc).__name__}: {exc}")
+            # 评测器自己崩了，不等于 Agent 没做。把它标成 ``evaluator_error`` 而不是
+            # ``skipped``：后者在汇总时可以被「未评维度不进分母」放过，反而奖励了崩溃。
+            results[part] = EvaluationResult(
+                task_id=task.task_id,
+                evaluator=part,
+                metrics={},
+                primary_metric="score",
+                score=0.0,
+                passed=False,
+                details={"evaluator_error": f"{type(exc).__name__}: {exc}"},
+            )
     return results
 
 
@@ -129,10 +139,16 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
         weights = dict(options.get("part_weights") or {})
         stage_gates = dict(options.get("stage_gates") or {})
         results = _run_parts(parts, task, record, asset)
-        metrics: dict[str, Any] = {"parts": {}, "part_scores": {}, "part_skipped": {}}
+        metrics: dict[str, Any] = {"parts": {}, "part_scores": {}, "part_skipped": {}, "part_errors": {}}
 
         for part, result in results.items():
-            metrics["part_scores"][part] = None if result.skipped_reason else float(result.score)
+            error = (result.details or {}).get("evaluator_error")
+            if error:
+                # 崩溃的 part 按 0 分计入分母：把它踢出分母等于奖励崩溃。
+                metrics["part_scores"][part] = 0.0
+                metrics["part_errors"][part] = error
+            else:
+                metrics["part_scores"][part] = None if result.skipped_reason else float(result.score)
             if result.skipped_reason:
                 metrics["part_skipped"][part] = result.skipped_reason
             metrics["parts"][part] = {
@@ -154,7 +170,10 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
             weight_sum += w
         metrics["structural_score"] = float(total / weight_sum) if usable else 0.0
 
-        # 阶段门槛：未通过的阶段直接把对应维度压到门槛值
+        # 阶段门槛：未通过的阶段直接把对应维度压到门槛值。
+        # ``assemble`` 只把 ``*_gate`` 结尾的 key 当作「直接读同名指标的门槛」，
+        # 其余 key 要求能对上某个维度。阶段名不是维度，所以必须带 ``_gate`` 后缀，
+        # 否则这些门槛会被 ``assemble`` 静默丢弃（G01–G04 此前正是如此）。
         gate_values: dict[str, float] = {}
         for stage, part in stage_gates.items():
             score = metrics["part_scores"].get(part)
@@ -163,6 +182,7 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
             gate_values[stage] = value
             metrics[f"{stage}_value"] = value
             metrics[f"{stage}_threshold"] = threshold
+            metrics[f"{stage}_gate"] = value
         metrics["stage_gate_values"] = gate_values
 
         stages = _stages(record, production_stage_map(task, record))
@@ -194,16 +214,22 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
             passed=False,
             details={"stages": stages, "required_stages": required_stages},
         )
-        # 每个阶段门槛也作为硬门槛：``<stage>_value`` 达标才算交付。
+        # 每个阶段门槛也作为硬门槛：``<stage>_gate`` 达标才算交付。
         hard_gates = dict(options.get("hard_gates") or {})
         for stage in gate_values:
-            hard_gates.setdefault(f"{stage}_value", float(metrics[f"{stage}_threshold"]))
+            hard_gates.setdefault(f"{stage}_gate", float(metrics[f"{stage}_threshold"]))
         if hard_gates:
             result.metrics["hard_gates"] = hard_gates
         dimension_map = dict(GRAND_CHALLENGE_DIMENSION_MAP)
         for key in dims:
             dimension_map[key.removesuffix("_score")] = key
-        return assemble(result, task, dimension_map=dimension_map, record=record, notes="grand challenge")
+        out = assemble(result, task, dimension_map=dimension_map, record=record, notes="grand challenge")
+        if metrics["part_errors"]:
+            # 有子评测器崩溃时不能给出通过结论：分数本身是 0 分计入的，
+            # 但「通过」这个结论仍要显式否定，避免崩溃被当成合格。
+            out.passed = False
+            out.details = {**(out.details or {}), "evaluator_errors": dict(metrics["part_errors"])}
+        return out
 
 
 def _dimensions(results: dict[str, EvaluationResult], metrics: dict[str, Any], options: dict[str, Any]) -> dict[str, float]:

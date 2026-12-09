@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 
+from ...core.deliverables import published_deliverables
 from ...core.gaussian import GaussianAsset
 from ...core.session import SessionRecord
 from ...core.task import PRODUCTION_DIMENSIONS, BenchmarkTask
@@ -381,64 +382,49 @@ def loads_json(value: Any) -> Any:
 def deliverable_payload(record: SessionRecord) -> dict[str, Any]:
     """完成时回传的交付物：``{"deliverable 名称": 内容}``。
 
-    支持三种写法：``{"components": {...}}`` 直接给字典、``{"components": "<json>"}``
-    （很多 Agent 只能回传字符串）、以及旧版的 ``deliverables: {name: value}``。
+    正式来源是 :func:`~...core.deliverables.published_deliverables`（Agent 通过
+    ``publish_deliverable`` 工具登记）。历史上还允许把交付物塞进
+    ``final_output`` 的 ``deliverables`` / ``components`` 等键，这条路径仍然可用
+    但会在 ``deliverable_protocol`` 里标记为 legacy。
     """
-    out = answer(record)
-    payload: dict[str, Any] = {}
-    nested = loads_json(out.get("deliverables"))
-    if isinstance(nested, dict):
-        payload.update(nested)
-    elif isinstance(nested, list):
-        for item in nested:
-            item = loads_json(item)
-            if isinstance(item, dict) and "name" in item:
-                payload[str(item["name"])] = item
-            elif isinstance(item, str):
-                payload[item] = True
-    components = loads_json(out.get("components"))
-    if isinstance(components, (dict, list)):
-        payload.setdefault("components", components)
-    for key in ("hierarchy", "connections", "pivots", "assembly_relations", "disassembly_order", "materials", "report", "versions", "exports", "animation", "variant_renders", "layout"):
-        value = loads_json(out.get(key))
-        if value is not None:
-            payload.setdefault(key, value)
-    return payload
+    return published_deliverables(record).payload()
 
 
 def deliverable_names(record: SessionRecord) -> set[str]:
-    """Agent 实际交付了哪些交付物名（``deliverables`` 可以是名字、或 ``{name: ...}``）。"""
-    out = answer(record)
-    names: set[str] = set()
-    raw = loads_json(out.get("deliverables"))
-    if isinstance(raw, list):
-        for item in raw:
-            item = loads_json(item)
-            if isinstance(item, str):
-                names.add(item)
-            elif isinstance(item, dict):
-                if "name" in item:
-                    names.add(str(item["name"]))
-                elif len(item) == 1:
-                    names.update(str(k) for k in item)
-    elif isinstance(raw, dict):
-        names.update(str(k) for k in raw)
-    for key, value in deliverable_payload(record).items():
-        if value:
-            names.add(key)
-    return names
+    """Agent 实际交付了哪些交付物名。"""
+    return set(published_deliverables(record).names())
+
+
+def deliverable_protocol(record: SessionRecord) -> str:
+    """交付物的来源：``tool``（协议路径）或 ``legacy``（回退解析 ``final_output``）。"""
+    registry = published_deliverables(record)
+    kinds = {item.kind for item in registry.items()}
+    if len(registry) == 0:
+        return "none"
+    return "legacy" if kinds == {"legacy"} else "tool"
 
 
 def deliverable_completeness(record: SessionRecord, task: BenchmarkTask) -> dict[str, Any]:
-    """交付完整度：任务声明的交付物里，Agent 真正交付了多少（并检查结构字段是否齐全）。"""
+    """交付完整度：任务声明的交付物里，Agent 真正交付了多少（并检查结构字段是否齐全）。
+
+    ``deliverable_protocol`` 记录交付物的来源，方便在报告里区分「Agent 未交付」
+    与「Agent 交付了但走的旧路径」。
+    """
     required = []
     for item in task.input.deliverables or []:
         if isinstance(item, str):
             required.append(item)
         elif isinstance(item, dict) and item.get("name"):
             required.append(str(item["name"]))
+    protocol = deliverable_protocol(record)
     if not required:
-        return {"required": [], "delivered": [], "missing": [], "deliverable_completeness": 1.0}
+        return {
+            "required": [],
+            "delivered": sorted(deliverable_names(record)),
+            "missing": [],
+            "deliverable_completeness": 1.0,
+            "deliverable_protocol": protocol,
+        }
     delivered = deliverable_names(record)
     missing = [name for name in required if name not in delivered]
     return {
@@ -446,6 +432,7 @@ def deliverable_completeness(record: SessionRecord, task: BenchmarkTask) -> dict
         "delivered": sorted(delivered),
         "missing": missing,
         "deliverable_completeness": float(len(required) - len(missing)) / len(required),
+        "deliverable_protocol": protocol,
     }
 
 
@@ -521,6 +508,14 @@ def assemble(
     * 指标名列表：取第一个存在的；
     * 常数（float）：该维度固定为该分数（例如未要求场景设计的任务，场景分不算）；
     * ``None``：该任务不评这个维度（维度分不出现）。
+
+    ``None`` 与「该指标缺失」都算未评：未评的维度不进平均的分母，也不生成硬门槛，
+    因此可选维度既不会被当成 0 分冤枉 Agent，也不会被当成 1 分白送分。
+    ``options.dimension_weights`` 可以给参与计分的维度加权。
+
+    映射非空即表示「本任务只评这些维度」：没列进去的固定维度不会回退到
+    :data:`DIMENSION_METRICS` 的默认指标，而是在结果里直接缺席。映射为空时才
+    退回「五维全评 + 默认指标表」的老行为。
     """
     metrics = dict(result.metrics)
     options = dict(task.evaluation.options or {})
@@ -530,7 +525,10 @@ def assemble(
 
     dimensions: dict[str, float] = {}
     sources: dict[str, str] = {}
-    for dim in PRODUCTION_DIMENSIONS:
+    # 固定维度表在前，映射里出现的自定义维度跟在其后：允许评测器定义自己的维度，
+    # 但顺序稳定，不随 dict 插入顺序抖动。
+    extra_dims = [d for d in mapping if d not in PRODUCTION_DIMENSIONS]
+    for dim in (*PRODUCTION_DIMENSIONS, *extra_dims):
         if dim in mapping:
             spec = mapping[dim]
             if spec is None:
@@ -549,6 +547,11 @@ def assemble(
             if picked is not None:
                 dimensions[dim] = float(np.clip(picked[1], 0.0, 1.0))
                 sources[dim] = picked[0]
+            continue
+        # 映射里没写的维度：只有「映射没声明任何维度」时才回退到默认指标表。
+        # 一旦 evaluator 显式挑了要评的维度，没挑的就是「本任务不评」，不能靠
+        # 默认指标表悄悄补上一个 0 分维度把人拉下水。
+        if mapping:
             continue
         for key in DIMENSION_METRICS.get(dim, ()):
             value = metrics.get(key)
@@ -591,15 +594,28 @@ def assemble(
             gates[key] = {"value": float(value), "threshold": threshold, "passed": bool(float(value) >= threshold)}
 
     gates_passed = all(g["passed"] for g in gates.values())
-    mean_dimension = float(np.mean(list(dimensions.values())))
+    # 只有真正算出来的维度参与平均：可选维度缺失时不被当成 0 分（那是冤枉 Agent），
+    # 也不被当成 1 分（那是白送分）。缺失就不进分母。
+    dim_weights = {name: 1.0 for name in dimensions}
+    for name, weight in (options.get("dimension_weights") or {}).items():
+        if name in dim_weights:
+            dim_weights[name] = float(weight)
+    total_weight = sum(w for w in dim_weights.values() if w > 0)
+    if total_weight > 0:
+        mean_dimension = float(sum(dimensions[n] * dim_weights[n] for n in dimensions if dim_weights[n] > 0) / total_weight)
+    else:
+        mean_dimension = float(np.mean(list(dimensions.values())))
     score = mean_dimension * (1.0 if gates_passed else float(options.get("gate_penalty", 0.5)))
     score = float(np.clip(score, 0.0, 1.0))
     pass_threshold = float(task.evaluation.pass_threshold or DEFAULT_PASS_THRESHOLD)
     passed = bool(gates_passed and score >= pass_threshold and result.skipped_reason is None)
 
+    #: 本次任务实际参与计分的维度（未评的可选维度不在其中；``overall`` 是聚合分不算）。
+    scored = sorted(dimensions)
     dimensions["overall"] = score
     metrics["dimensions"] = dimensions
     metrics["dimension_sources"] = sources
+    metrics["dimensions_scored"] = scored
     metrics["hard_gates"] = gates
     metrics["hard_gates_passed"] = gates_passed
     metrics["mean_dimension_score"] = mean_dimension

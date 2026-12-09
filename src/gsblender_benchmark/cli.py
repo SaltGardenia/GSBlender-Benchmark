@@ -19,7 +19,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-__all__ = ["main", "build_parser"]
+__all__ = ["main", "build_parser", "DEFAULT_OUTPUT_DIR"]
+
+
+#: run 输出根目录的默认值。用绝对路径而不是 ``"runs"``：相对路径跟随当前工作
+#: 目录，同一个 config 换个目录执行就会攒出第二套 run，续跑与报告都对不上。
+DEFAULT_OUTPUT_DIR = Path.home() / ".gsblender-benchmark" / "runs"
 
 
 def _root() -> Path:
@@ -39,7 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--mode", choices=["single", "set", "full"], default=None)
     run.add_argument("--split", default=None)
     run.add_argument("--task-ids", nargs="+", default=None)
-    run.add_argument("--output-dir", default="runs")
+    run.add_argument(
+        "--output-dir",
+        default=str(DEFAULT_OUTPUT_DIR),
+        help=f"run 输出根目录（默认 {DEFAULT_OUTPUT_DIR}，绝对路径）",
+    )
     run.add_argument("--run-name", default=None)
     run.add_argument("--timeout", type=float, default=None)
     run.add_argument("--no-resume", action="store_true")

@@ -23,12 +23,19 @@ htmlcov/
 *.blend1
 
 # 数据集：仓库内只保留占位与清单，实际资产由用户自行下载
+/data/
 benchmark/datasets/synthetic/*/
 benchmark/datasets/real_world/*/
 benchmark/datasets/annotations/*/
 !benchmark/datasets/**/.gitkeep
 !benchmark/datasets/**/README.md
 !benchmark/datasets/**/*.json
+
+# PLY 测试资产与预览图：只用脚本构建，仓库里仅保留 data/assets/README.md
+/data/*
+!data/assets/
+data/assets/*
+!data/assets/README.md
 
 # 大文件
 *.ply

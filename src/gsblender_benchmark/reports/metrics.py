@@ -125,6 +125,13 @@ class ScoreBoard:
     by_representation: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: 五维验收 + 两个贯穿维度：维度名 -> {mean, n, std, ci_low, ci_high}
     dimensions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: 失败归因：原因码 -> 任务数（见 :data:`~..core.runner.FAILURE_REASONS`）。
+    failure_reasons: dict[str, int] = field(default_factory=dict)
+    #: 各终态的任务数。
+    status_counts: dict[str, int] = field(default_factory=dict)
+    #: 评测器自身崩溃：``task_id -> {位置: 错误信息}``。子评测器抛异常时任务不会
+    #: 变成 ``failed``，分数却因此偏低——不在报告里显式列出来就会被当成「模型做得差」。
+    evaluator_errors: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -140,12 +147,41 @@ class ScoreBoard:
             "by_difficulty": self.by_difficulty,
             "by_representation": self.by_representation,
             "dimensions": self.dimensions,
+            "failure_reasons": dict(self.failure_reasons),
+            "status_counts": dict(self.status_counts),
+            "evaluator_errors": {k: dict(v) for k, v in self.evaluator_errors.items()},
         }
 
 
 def _is_done(outcome: Any) -> bool:
     """已完成并成功评测的任务（``ok`` 或带少量工具失败的 ``partial``）。"""
     return outcome.status in ("ok", "partial") and outcome.result is not None and outcome.result.ok
+
+
+#: 嵌套指标展开时，用来拼名字的分隔符（``dimensions.geometric_validity``）。
+METRIC_NESTED_SEPARATOR = "."
+
+#: ``dimensions`` 子表里不是独立维度、只用于汇总的键。
+_NON_DIMENSION_KEYS = frozenset({"overall"})
+
+
+def _flatten_metrics(metrics: dict[str, Any], prefix: str | None = None) -> dict[str, Any]:
+    """把嵌套的数值指标展开成 ``a.b.c`` 的扁平键。
+
+    ``dimensions`` 这类子字典如果原样留在指标里，会被聚合逻辑整体跳过，
+    结果是「报告里维度一栏全空」——这正是 M0 要消灭的假信号。展开后
+    ``dimensions.geometric_validity`` 等叶子指标都能进入均值。
+    """
+    out: dict[str, Any] = {}
+    for key, value in metrics.items():
+        if prefix == "dimensions" and key in _NON_DIMENSION_KEYS:
+            continue
+        name = f"{prefix}{METRIC_NESTED_SEPARATOR}{key}" if prefix else str(key)
+        if isinstance(value, dict):
+            out.update(_flatten_metrics(value, name))
+        else:
+            out[name] = value
+    return out
 
 
 def compute_scores(
@@ -164,13 +200,13 @@ def compute_scores(
         subset = [o for o in outcomes if getattr(o.task.category, "value", o.task.category) == category]
         done = [o for o in subset if _is_done(o)]
         failed = [o for o in subset if o.status in ("failed", "timeout")]
-        skipped = [o for o in subset if o.status == "skipped"]
+        skipped = [o for o in subset if o.status in ("skipped", "evaluator_error")]
         values = [float(o.result.score) for o in done if o.result is not None and np.isfinite(o.result.score)]
         weights_list = [float(o.task.weight) for o in done]
         stats = aggregate(values, weights=weights_list) if values else None
         metric_values: dict[str, list[float]] = {}
         for o in done:
-            for metric, value in (o.result.metrics or {}).items():
+            for metric, value in _flatten_metrics(o.result.metrics or {}).items():
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value):
                     metric_values.setdefault(metric, []).append(float(value))
         category_metrics = {name: aggregate(vals) for name, vals in sorted(metric_values.items())}
@@ -235,34 +271,87 @@ def compute_scores(
         by_difficulty=by_difficulty,
         by_representation=by_representation,
         dimensions=dimensions,
+        failure_reasons=_count_by(outcomes, "reason", fallback=_reason_of),
+        status_counts=_count_by(outcomes, "status"),
+        evaluator_errors=_evaluator_errors(outcomes),
     )
+
+
+def _evaluator_errors(outcomes: Iterable[Any]) -> dict[str, dict[str, str]]:
+    """收集评测器自身抛出的异常（含 grand challenge 的子评测）。
+
+    这类错误不会把任务判成 ``failed``——分数只是偏低。若不单独列出，报告里
+    看起来和「模型没做好」完全一样，归因就无从谈起。
+    """
+    found: dict[str, dict[str, str]] = {}
+    for outcome in outcomes:
+        result = getattr(outcome, "result", None)
+        if result is None:
+            continue
+        errors: dict[str, str] = {}
+        details = getattr(result, "details", None)
+        if isinstance(details, dict):
+            if details.get("evaluator_error"):
+                errors[""] = str(details["evaluator_error"])
+            for part, message in dict(details.get("evaluator_errors") or {}).items():
+                errors[str(part)] = str(message)
+        metrics = getattr(result, "metrics", None)
+        if isinstance(metrics, dict):
+            for part, message in dict(metrics.get("part_errors") or {}).items():
+                errors.setdefault(str(part), str(message))
+        if errors:
+            found[str(outcome.task.task_id)] = errors
+    return dict(sorted(found.items()))
+
+
+def _reason_of(outcome: Any) -> str:
+    """旧任务结果没有 ``reason``：按状态回退，保证归因表不会空着。"""
+    return str(getattr(outcome, "status", "unknown"))
+
+
+def _count_by(outcomes: Iterable[Any], attr: str, *, fallback: Any = None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for outcome in outcomes:
+        value = getattr(outcome, attr, None)
+        if value is None and fallback is not None:
+            value = fallback(outcome)
+        if value is None:
+            continue
+        counts[str(value)] = counts.get(str(value), 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def _dimension_summary(outcomes: Iterable[Any]) -> dict[str, dict[str, Any]]:
     """汇总五维验收 + 两个贯穿维度。
 
     只统计任务结果里真实出现的维度：材料任务不评 editability 时，
-    该维度不会因为「没写」而被当成 1.0。
+    该维度不会因为「没写」而被当成 1.0。维度集合也按实际出现动态收集，
+    任务自定义的维度名同样会被统计。
+
+    ``dimensions.overall`` 是 :func:`assemble` 写进去的聚合分，不是独立维度，
+    汇总时排除（它恒等于任务分，混进来只会重复加权）。
     """
     values: dict[str, list[float]] = {name: [] for name in PRODUCTION_DIMENSIONS}
     for outcome in outcomes:
         if not _is_done(outcome):
             continue
         dims = ((outcome.result.metrics or {}).get("dimensions") or {}) if outcome.result else {}
-        for name in PRODUCTION_DIMENSIONS:
-            value = dims.get(name)
+        for name, value in dims.items():
+            if name in _NON_DIMENSION_KEYS:
+                continue
             if isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value):
-                values[name].append(float(value))
+                values.setdefault(name, []).append(float(value))
         # MSA / Recovery 也可能由 evaluator 直接给出（不经过维度表）
         for name in ("modification_scope_accuracy", "recovery_reproducibility"):
             value = (outcome.result.metrics or {}).get(name) if outcome.result else None
             if isinstance(value, (int, float)) and not isinstance(value, bool) and np.isfinite(value):
                 if name not in dims:
                     values[name].append(float(value))
-    return {
-        name: (aggregate(vals) if vals else {"n": 0, "mean": None})
-        for name, vals in values.items()
-    }
+    ordered = {name: values[name] for name in PRODUCTION_DIMENSIONS}
+    for name in sorted(values):
+        if name not in ordered:
+            ordered[name] = values[name]
+    return {name: (aggregate(vals) if vals else {"n": 0, "mean": None}) for name, vals in ordered.items()}
 
 
 def group_outcomes(outcomes: Iterable[Any], key: str) -> dict[str, list[Any]]:

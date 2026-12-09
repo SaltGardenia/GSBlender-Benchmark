@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 
 from ..utils import ensure_dir, sha256_json, write_json_atomic
+from .deliverables import DeliverableRegistry
 from .gaussian import AssetView, GaussianAsset
 from .stages import clean_stage_argument, normalize_stage, stage_map_for, tool_accepts_stage
 
@@ -295,6 +296,8 @@ class SessionRecord:
     tool_stage_map: dict[str, str] = field(default_factory=dict)
     #: 任务在 ``input.stages`` 里登记的工具 → 阶段映射。
     task_stage_map: dict[str, str] = field(default_factory=dict)
+    #: Agent 通过 ``publish_deliverable`` 登记的交付物（协议的唯一交付入口）。
+    deliverables: list[dict[str, Any]] = field(default_factory=list)
 
     # ---- 便捷访问 -------------------------------------------------------
     def successful_calls(self) -> list[ToolCallRecord]:
@@ -333,6 +336,7 @@ class SessionRecord:
             "task_fingerprint": self.task_fingerprint,
             "tool_stage_map": dict(self.tool_stage_map),
             "task_stage_map": dict(self.task_stage_map),
+            "deliverables": [dict(d) for d in self.deliverables],
         }
 
 
@@ -419,6 +423,7 @@ class AgentSession:
         constraints: Any = None,
         artifact_dir: str | Path | None = None,
         renderer: Callable[..., dict[str, Any]] | None = None,
+        mask_projector: Callable[[dict[str, Any]], Any] | None = None,
         deadline: float | None = None,
         max_tool_calls: int | None = None,
         max_observations: int | None = None,
@@ -434,6 +439,9 @@ class AgentSession:
         self.constraints = constraints
         self.artifact_dir = Path(artifact_dir) if artifact_dir else None
         self.renderer = renderer
+        #: 2D 掩码投影后端，供 ``select_by_mask`` 使用。为 ``None`` 时该工具会明确报错
+        #: （此前没有任何赋值入口，导致这个工具永远是死的）。
+        self.mask_projector = mask_projector
         self.deadline = deadline
         self.max_tool_calls = max_tool_calls if max_tool_calls is not None else getattr(constraints, "max_tool_calls", None)
         self.max_observations = max_observations
@@ -455,6 +463,8 @@ class AgentSession:
         self._closed = False
         self.agent_info: dict[str, Any] = {}
         self._version_at_call_start = asset.version
+        #: Agent 通过 ``publish_deliverable`` 登记的交付物（见 :mod:`.deliverables`）。
+        self.deliverables = DeliverableRegistry()
         #: 当前正在执行的工具调用名（供渲染工具标记 Observation，避免轨迹重复记事件）
         self.active_tool: str | None = None
         if artifact_dir is not None:
@@ -749,6 +759,7 @@ class AgentSession:
             agent=dict(self.agent_info),
             tool_stage_map=tool_stages,
             task_stage_map=stage_map_for(None, None, overrides=declared),
+            deliverables=self.deliverables.to_list(),
         )
         record.recoverable_failures, record.recovered_failures = self._count_recoveries()
         return record
