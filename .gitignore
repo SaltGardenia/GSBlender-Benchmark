@@ -23,6 +23,7 @@ htmlcov/
 *.blend1
 
 # 数据集：仓库内只保留占位与清单，实际资产由用户自行下载
+/data/
 benchmark/datasets/synthetic/*/
 benchmark/datasets/real_world/*/
 benchmark/datasets/annotations/*/
