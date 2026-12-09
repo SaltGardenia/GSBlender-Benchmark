@@ -27,6 +27,7 @@ from gsblender_benchmark.core.session import AgentSession, SessionRecord, Sessio
 from gsblender_benchmark.core.task import PRODUCTION_DIMENSIONS, BenchmarkTask, Category, Difficulty, Variant
 from gsblender_benchmark.core.tools import build_toolset
 from gsblender_benchmark.evaluators import build_evaluator
+from gsblender_benchmark.evaluators.base import EvaluationResult
 from gsblender_benchmark.evaluators.production.common import assemble
 
 REPO = Path(__file__).resolve().parents[2]
@@ -320,3 +321,117 @@ def test_difficulty_and_variant_enums_are_production_ready():
     assert Difficulty("S") is Difficulty.SPECIALIST
     assert Difficulty("easy") is Difficulty.ADVANCED  # 旧值映射
     assert Variant("corrupted") is Variant.CORRUPTED
+
+
+# ------------------------------------------------- grand challenge 汇总口径
+
+
+def _gc_task(spec_id: str) -> BenchmarkTask:
+    path = next((TASKS / "grand_challenge").glob(f"{spec_id}_*.json"))
+    return BenchmarkTask.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def test_stage_gates_actually_reach_assemble():
+    """阶段门槛必须真的生效：三个阶段全 0 分时，别的 part 再高也不能判通过。
+
+    ``assemble`` 只把 ``*_gate`` 结尾的 key 当作「直接读同名指标的门槛」，
+    其余的必须能对上某个维度。阶段名不是维度，此前写成 ``<stage>_value``
+    导致 G01–G04 的阶段门槛被静默丢弃，全 0 分也能拿到 passed=True。
+    """
+    task = _gc_task("g01")
+    options = task.evaluation.options
+    metrics: dict[str, object] = {"structural_score": 0.9, "hard_gates": {}}
+    for stage in options["stage_gates"]:
+        metrics[f"{stage}_value"] = 0.0
+        metrics[f"{stage}_gate"] = 0.0
+        metrics[f"{stage}_threshold"] = float(options["gate_thresholds"][stage])
+        metrics["hard_gates"][f"{stage}_gate"] = float(options["gate_thresholds"][stage])
+
+    result = assemble(
+        EvaluationResult(task_id=task.task_id, evaluator="production_grand_challenge", metrics=metrics,
+                         primary_metric="structural_score", score=0.9, passed=False),
+        task,
+        dimension_map={"production_quality": "structural_score"},
+    )
+    gates = result.metrics["hard_gates"]
+    assert gates, "阶段门槛没有进入硬门槛表"
+    assert set(gates) == {f"{stage}_gate" for stage in options["stage_gates"]}
+    assert result.metrics["hard_gates_passed"] is False
+    assert result.passed is False
+    # 门槛不过，聚合分要被压下去，而不是原样保留 0.9。
+    assert result.metrics["dimensions"]["overall"] < 0.9
+
+
+class _FakeRegistry:
+    """只实现评测器注册表被用到的那一个方法。"""
+
+    def __init__(self, overrides: dict[str, type]) -> None:
+        self._overrides = overrides
+
+    def get(self, name: str):
+        return self._overrides[name]
+
+
+def _gc_record(task: BenchmarkTask) -> SessionRecord:
+    session = AgentSession(
+        task_id=task.task_id,
+        asset=build_asset(task.asset_id),
+        tools=build_toolset(),
+        constraints=task.constraints,
+        renderer=None,
+    )
+    return session.finish({"action": "finish"})
+
+
+def test_crashed_part_scores_zero_instead_of_being_dropped(monkeypatch):
+    """子评测器崩溃必须按 0 分留在分母里。
+
+    回归点：此前崩溃被记成 ``skipped``，而 ``skipped`` 的 part 会从
+    ``structural_score`` 的加权分母里剔除——「其余 part 全对、修复子评测崩了」
+    会拿到 1.0，比诚实打 0 分的 0.7368 还高。崩溃不能比失败更划算。
+    """
+    from gsblender_benchmark.evaluators.production import grand_challenge as gc
+
+    class _Boom:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def evaluate(self, *args, **kwargs):
+            raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(gc, "EVALUATORS", _FakeRegistry({"repair": _Boom}))
+
+    task = _gc_task("g01")
+    results = gc._run_parts(list(task.evaluation.options["parts"]), task, _gc_record(task), build_asset(task.asset_id))
+
+    boom = results["repair"]
+    assert boom.skipped_reason is None, "崩溃不能伪装成 skipped"
+    assert boom.score == 0.0
+    assert "kaboom" in str((boom.details or {}).get("evaluator_error"))
+
+
+def test_grand_challenge_marks_crashed_part_as_zero_and_fails(monkeypatch):
+    """端到端：任一 part 崩溃，该 part 以 0 分入表，整体不判通过。"""
+    from gsblender_benchmark.evaluators.production import grand_challenge as gc
+
+    class _Boom:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def evaluate(self, *args, **kwargs):
+            raise RuntimeError("kaboom")
+
+    real = gc.EVALUATORS
+
+    class _Registry:
+        def get(self, name: str):
+            return _Boom if name == "repair" else real.get(name)
+
+    monkeypatch.setattr(gc, "EVALUATORS", _Registry())
+
+    task = _gc_task("g01")
+    result = gc.ProductionGrandChallengeEvaluator().evaluate(task, _gc_record(task), asset=build_asset(task.asset_id))
+
+    assert result.metrics["part_errors"], "崩溃没有被记录"
+    assert result.metrics["part_scores"]["repair"] == 0.0
+    assert result.passed is False
