@@ -37,7 +37,12 @@ from .tools import build_toolset
 __all__ = [
     "RunConfig",
     "TaskOutcome",
+    "TaskState",
     "TaskTimeoutError",
+    "TASK_STATUSES",
+    "FAILURE_REASONS",
+    "classify_failure_type",
+    "skip_reason_code",
     "BenchmarkRunner",
     "collect_environment",
     "timeout_guard",
@@ -223,9 +228,12 @@ class RunConfig:
 @dataclass
 class TaskOutcome:
     task: BenchmarkTask
-    status: str  # ok | partial | failed | timeout | skipped
+    #: 见 :data:`TASK_STATUSES`。
+    status: str
     result: EvaluationResult | None = None
     error: str | None = None
+    #: 状态推导出的原因码（见 :data:`FAILURE_REASONS`），供报告按维度归因。
+    reason: str | None = None
     trace_path: str | None = None
     duration_s: float = 0.0
     session_stats: dict[str, Any] = field(default_factory=dict)
@@ -252,6 +260,7 @@ class TaskOutcome:
             "version": self.task.version,
             "asset_id": self.task.asset_id,
             "status": self.status,
+            "reason": self.reason,
             "error": self.error,
             "result": self.result.to_dict() if self.result else None,
             "score": self.score,
@@ -269,6 +278,119 @@ class TaskOutcome:
     @property
     def done(self) -> bool:
         return self.status in ("ok", "partial") and self.result is not None and self.result.ok
+
+
+# ---------------------------------------------------------------------------
+# 任务状态机
+# ---------------------------------------------------------------------------
+
+#: 任务终态。
+#:
+#: * ``ok`` —— Agent 正常结束、评测通过、过程无异常；
+#: * ``partial`` —— 评测完成但过程中出现过工具失败（分数仍计入聚合）；
+#: * ``failed`` —— Agent 自身异常（代码 bug、未处理异常）；
+#: * ``timeout`` —— 超时或预算耗尽；
+#: * ``skipped`` —— 评测器明确判定不可评（缺 GT、依赖缺失）；
+#: * ``evaluator_error`` —— **评测器**崩溃（不是 Agent 的问题）。
+#:
+#: 区分 ``skipped`` 与 ``evaluator_error`` 很重要：前者是数据问题，后者是
+#: benchmark 自身的 bug，两者都不该被算成 Agent 失败，但只有后者需要修。
+TASK_STATUSES = ("ok", "partial", "failed", "timeout", "skipped", "evaluator_error")
+
+#: 状态原因码：报告的「失败归因」直接按它分桶。
+FAILURE_REASONS = (
+    "success",  # 正常完成
+    "tool_failures",  # 过程中有工具调用失败
+    "agent_error",  # Agent 抛异常
+    "budget",  # 工具调用 / 观察 / 成本预算耗尽
+    "timeout",  # 任务级超时
+    "missing_ground_truth",  # 任务无 GT
+    "evaluator_skipped",  # 评测器主动跳过（缺依赖等）
+    "evaluator_error",  # 评测器崩溃
+    "post_run_error",  # trace / 评测后处理失败
+)
+
+REASON_STATUS = {
+    "success": "ok",
+    "tool_failures": "partial",
+    "agent_error": "failed",
+    "budget": "timeout",
+    "timeout": "timeout",
+    "missing_ground_truth": "skipped",
+    "evaluator_skipped": "skipped",
+    "evaluator_error": "evaluator_error",
+    "post_run_error": "failed",
+}
+
+#: 这些原因意味着 Agent 根本没跑完，不需要也不应该再评测。
+_PRERUN_FAILURE_REASONS = frozenset({"agent_error", "budget", "timeout"})
+
+
+def _safe_run_id(run_id: str) -> str:
+    """限制 run name 只能落成单层目录，避免 ``../`` 把结果写到 run root 外面。"""
+    name = str(run_id).strip().replace("\\", "/")
+    parts = [p for p in name.split("/") if p not in ("", ".", "..")]
+    if not parts:
+        raise ValueError(f"invalid run name: {run_id!r}")
+    return parts[-1]
+
+
+def classify_failure_type(exc: BaseException | str) -> str:
+    """把 Agent 异常归到原因码上（``BudgetExceededError`` 与 ``TaskTimeoutError`` 分开处理）。"""
+    if isinstance(exc, BudgetExceededError):
+        return "budget"
+    if isinstance(exc, TaskTimeoutError):
+        return "timeout"
+    return "agent_error"
+
+
+def skip_reason_code(reason: str | None) -> str:
+    """评测器 ``skipped_reason`` → 原因码。"""
+    text = (reason or "").lower()
+    if "ground_truth" in text or "ground truth" in text or "no ground" in text:
+        return "missing_ground_truth"
+    return "evaluator_skipped"
+
+
+@dataclass
+class TaskState:
+    """一次任务执行的状态快照；``resolve()`` 给出终态与原因码。"""
+
+    final_output_ok: bool = True
+    failure: dict[str, Any] | None = None
+    tool_failures: int = 0
+    evaluation: EvaluationResult | None = None
+    #: 评测器自身崩溃（benchmark 的 bug，不是 Agent 的失败）。
+    evaluator_error: str | None = None
+    #: trace 落盘 / 快照等后处理失败。
+    post_run_error: str | None = None
+
+    def resolve(self, *, pre_eval: bool = False) -> tuple[str, str | None]:
+        """给出 (status, reason)。
+
+        ``pre_eval=True`` 用于评测之前的那次判定：此时还没有评测结果，
+        只判断 Agent 侧是否已经失败。
+        """
+        if self.evaluator_error is not None:
+            return "evaluator_error", "evaluator_error"
+        if self.post_run_error is not None:
+            return "failed", "post_run_error"
+        if self.failure is not None:
+            code = self.failure.get("reason") or self.failure.get("type") or "agent_error"
+            return REASON_STATUS.get(code, "failed"), code
+        if not self.final_output_ok:
+            return "failed", "agent_error"
+        if pre_eval:
+            # 还没评测：先按「正常」放行，评测之后再得出最终状态。
+            return "ok", "success"
+        ev = self.evaluation
+        if ev is None:
+            return "failed", "post_run_error"
+        if not ev.ok:
+            return "skipped", skip_reason_code(ev.skipped_reason)
+        if self.tool_failures:
+            return "partial", "tool_failures"
+        return "ok", "success"
 
 
 # ---------------------------------------------------------------------------
@@ -299,8 +421,11 @@ class BenchmarkRunner:
         )
         self.library = library or self.dataset.library
         self.renderer = renderer or (None if self.config.renderer == "blender" else NumpyRenderer(self.config.render_settings))
-        self.run_id = self.config.run_name or time.strftime("run-%Y%m%d-%H%M%S")
-        self.run_dir = ensure_dir(Path(self.config.output_dir) / self.run_id)
+        self.run_id = _safe_run_id(self.config.run_name or time.strftime("run-%Y%m%d-%H%M%S"))
+        # run root 必须唯一且绝对：相对路径会随当前工作目录漂移，同一 config
+        # 在不同目录下跑出两套互不相认的 run，续跑和报告都会错位。
+        self.output_root = Path(self.config.output_dir).expanduser().resolve()
+        self.run_dir = ensure_dir(self.output_root / self.run_id)
         self.trace_dir = ensure_dir(self.run_dir / "traces")
         self.environment = collect_environment(renderer=self.renderer)
         self.environment["config"] = self.config.to_dict()
@@ -455,33 +580,33 @@ class BenchmarkRunner:
         recorder.bind_session(session)
 
         final_output: Any = None
-        failure: dict[str, Any] | None = None
-        outcome = TaskOutcome(task=task, status="ok")
+        state = TaskState()
+        outcome = TaskOutcome(task=task, status="failed")
         try:
             with timeout_guard(timeout):
                 final_output = self._drive_agent(agent, task, session)
-        except TaskTimeoutError as exc:
-            outcome.status = "timeout"
-            failure = {"type": "timeout", "message": str(exc)}
-        except BudgetExceededError as exc:
-            outcome.status = "timeout"
-            failure = {"type": "budget", "message": str(exc)}
+        except (TaskTimeoutError, BudgetExceededError) as exc:
+            state.failure = {"type": classify_failure_type(exc), "message": str(exc)}
+            state.failure["reason"] = state.failure["type"]
         except Exception as exc:  # Agent 内部异常：隔离到该任务
-            outcome.status = "failed"
-            failure = {"type": "agent_error", "message": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc()}
-            log.error("%s: agent error: %s", task.task_id, failure["message"])
-            log.debug(failure["traceback"])
+            state.failure = {
+                "type": "agent_error",
+                "reason": "agent_error",
+                "message": f"{type(exc).__name__}: {exc}",
+                "traceback": traceback.format_exc(),
+            }
+            log.error("%s: agent error: %s", task.task_id, state.failure["message"])
+            log.debug(state.failure["traceback"])
         else:
             # Agent 正常结束。会话里出现工具/渲染失败时标记 partial（不阻断评测），
             # 由各 Evaluator 自行判断是否影响任务完成。空选区属于可预期的探测结果
             # （例如随机 baseline 在阈值筛选后继续编辑），不计入失败。
-            unexpected = [c for c in session.calls if not c.ok and c.result.error_type != "EmptySelectionError"]
-            if unexpected:
-                outcome.status = "partial"
-                outcome.error = f"{len(unexpected)} tool call(s) failed"
+            state.tool_failures = len(
+                [c for c in session.calls if not c.ok and c.result.error_type != "EmptySelectionError"]
+            )
         finally:
             try:
-                record = session.finish(final_output, failure=failure, task=task)
+                record = session.finish(final_output, failure=state.failure, task=task)
             except Exception as exc:  # pragma: no cover - 防御
                 record = session.finish(final_output, failure={"type": "session", "message": str(exc)})
             if session.artifact_dir is not None:
@@ -491,37 +616,49 @@ class BenchmarkRunner:
         outcome.agent = info
         outcome.environment = self.environment
 
-        try:
-            if outcome.status in ("failed", "timeout"):
-                reason = failure["type"] if failure else "failed"
-                message = failure["message"] if failure and failure.get("message") else reason
-                outcome.result = EvaluationResult.skipped(task.task_id, task.evaluation.evaluator, message)
-                outcome.error = outcome.error or message
-            else:
-                evaluation = self._evaluate(task, record, session.asset)
-                outcome.result = evaluation
-                if not evaluation.ok:
-                    outcome.status = "skipped"
-                    outcome.error = evaluation.skipped_reason
-                elif outcome.status != "partial":
-                    outcome.status = "ok"
-        except Exception as exc:  # 轨迹/评测阶段的任何异常都不能吞掉
-            outcome.status = "failed"
-            outcome.error = f"{type(exc).__name__}: {exc}"
-            log.error("%s: post-run failure: %s", task.task_id, traceback.format_exc())
-            outcome.result = outcome.result or EvaluationResult.skipped(task.task_id, task.evaluation.evaluator, outcome.error)
+        status, reason = state.resolve(pre_eval=True)
+        if reason in _PRERUN_FAILURE_REASONS:
+            # Agent 侧就没跑完：不评测，直接记成跳过（分数缺失，聚合时按未完成处理）。
+            message = (state.failure or {}).get("message") or reason
+            outcome.result = EvaluationResult.skipped(task.task_id, task.evaluation.evaluator, message)
+        else:
+            try:
+                state.evaluation = self._evaluate(task, record, session.asset)
+            except Exception as exc:  # 评测阶段的任何异常都要归到评测器，不能算成 Agent 失败
+                state.evaluator_error = f"{type(exc).__name__}: {exc}"
+                log.error("%s: evaluator failure: %s\n%s", task.task_id, state.evaluator_error, traceback.format_exc())
+            status, reason = state.resolve()
+            outcome.result = state.evaluation
+            if outcome.result is None:
+                outcome.result = EvaluationResult.skipped(task.task_id, task.evaluation.evaluator, reason or "failed")
+        outcome.status = status
+        outcome.reason = reason
+        if state.evaluator_error or state.post_run_error:
+            outcome.error = state.evaluator_error or state.post_run_error
+        elif reason in ("agent_error", "budget", "timeout") or state.failure is not None:
+            outcome.error = (state.failure or {}).get("message") or outcome.result.skipped_reason
+        elif reason in ("missing_ground_truth", "evaluator_skipped"):
+            outcome.error = outcome.result.skipped_reason
         outcome.duration_s = time.time() - started
 
-        finish_trace(recorder, task, record, outcome.result, final_output, skip_images=not self.config.record_images)
-        if self.config.save_traces:
-            trace_path = self.trace_dir / f"{task.task_id}.json"
-            recorder.write(trace_path)
-            outcome.trace_path = str(trace_path)
-        if self.config.save_snapshots:
-            snap_dir = ensure_dir(self.run_dir / "snapshots" / task.task_id)
-            from .gaussian import save_asset_npz
+        # trace / 快照属于后处理：失败不该抹掉已经拿到的分数，只记一笔原因。
+        try:
+            finish_trace(recorder, task, record, outcome.result, final_output, skip_images=not self.config.record_images)
+            if self.config.save_traces:
+                trace_path = self.trace_dir / f"{task.task_id}.json"
+                recorder.write(trace_path)
+                outcome.trace_path = str(trace_path)
+            if self.config.save_snapshots:
+                snap_dir = ensure_dir(self.run_dir / "snapshots" / task.task_id)
+                from .gaussian import save_asset_npz
 
-            save_asset_npz(asset, snap_dir / "final.npz")
+                save_asset_npz(asset, snap_dir / "final.npz")
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            log.error("%s: trace/snapshot failure: %s\n%s", task.task_id, message, traceback.format_exc())
+            if outcome.status in ("ok", "partial"):
+                outcome.reason = "post_run_error"
+                outcome.error = message
         self._persist(outcome)
         log.info("%s: %s score=%.4f (%.2fs)", task.task_id, outcome.status, outcome.result.score if outcome.result else float("nan"), outcome.duration_s)
         return outcome
@@ -628,12 +765,10 @@ class BenchmarkRunner:
     def _evaluate(self, task: BenchmarkTask, record: Any, asset: GaussianAsset) -> EvaluationResult:
         from ..evaluators import build_evaluator  # 延迟导入，避免 core <-> evaluators 循环
 
+        # 评测器抛出的异常不再在这里吞成 ``skipped``：那会把 benchmark 自己的 bug
+        # 混进「任务被跳过」里。由 :meth:`_run_one` 归类为 ``evaluator_error``。
         evaluator = build_evaluator(task.evaluation.evaluator, task.evaluation.options)
-        try:
-            return evaluator(task, record, asset=asset)
-        except Exception as exc:
-            log.error("%s: evaluator %s failed: %s", task.task_id, task.evaluation.evaluator, exc)
-            return EvaluationResult.skipped(task.task_id, task.evaluation.evaluator, f"{type(exc).__name__}: {exc}")
+        return evaluator(task, record, asset=asset)
 
 
 def _result_from_dict(data: dict[str, Any]) -> EvaluationResult:

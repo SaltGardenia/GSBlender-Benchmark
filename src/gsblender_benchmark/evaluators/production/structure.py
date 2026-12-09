@@ -25,6 +25,7 @@ from .common import (
     loads_json,
     connection_graph_f1,
     deliverable_completeness,
+    deliverable_names,
     diag_of,
     graph_edge_f1,
     hierarchy_f1,
@@ -223,7 +224,9 @@ class ComponentDecompositionEvaluator(BaseEvaluator):
         metrics["deliverable_completeness"] = delivery["deliverable_completeness"]
         metrics["missing_deliverables"] = delivery["missing"]
         metrics["components_delivered"] = len(components)
-        metrics["export_success"] = 1.0 if record.final_output is not None else 0.0
+        # 导出是否成功看交付协议，不看 ``final_output`` 是否非空：Agent 随便写句话
+        # 也算非空，那会让 export_success 恒为 1，失去区分度。
+        metrics["export_success"] = 1.0 if deliverable_names(record) else 0.0
         metrics["editability_score"] = float(0.6 * transform_ok + 0.4 * delivery["deliverable_completeness"])
 
         result = EvaluationResult(

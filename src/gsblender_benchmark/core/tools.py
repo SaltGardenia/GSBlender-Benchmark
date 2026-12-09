@@ -803,6 +803,30 @@ def list_views(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@register_tool(
+    "publish_deliverable",
+    "Publish one deliverable (name + optional content). Call once per required deliverable; "
+    "this is how deliverables reach the evaluator, instead of stuffing them into the final answer.",
+    {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "Deliverable name exactly as declared by the task."},
+            "content": {"description": "Deliverable payload: object, array, or JSON string."},
+            "kind": {"type": "string", "description": "Optional hint, e.g. 'report', 'export', 'image'."},
+        },
+        "required": ["name"],
+    },
+    category="delivery",
+)
+def publish_deliverable(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    from .deliverables import publish_deliverable as _publish
+
+    try:
+        return _publish(ctx.session.deliverables, args, step=ctx.session.stats.tool_calls + 1)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+
+
 # ---------------------------------------------------------------------------
 # 内部辅助
 # ---------------------------------------------------------------------------
