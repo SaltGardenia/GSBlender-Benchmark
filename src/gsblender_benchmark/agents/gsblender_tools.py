@@ -359,6 +359,7 @@ class GSBlenderToolSource:
     max_workers: int = 1
     stage_defaults: Mapping[str, str] = field(default_factory=lambda: dict(GSBLENDER_DEFAULT_STAGE))
     extra: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    contract: Any = None
     _executor: ThreadPoolExecutor | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -371,8 +372,13 @@ class GSBlenderToolSource:
         groups = set(self.groups) if self.groups is not None else None
         observed = set(self.observe_tools)
         out: dict[str, ToolSpec] = {}
+        contract_tools: Mapping[str, dict[str, Any]] = {}
+        if self.contract is not None:
+            from .contract_source import load_contract
+
+            contract_tools = load_contract(self.contract).tools
         for provider_name, raw in self.specs.items():
-            entry = {**raw, **self.extra.get(provider_name, {})}
+            entry = {**raw, **contract_tools.get(provider_name, {}), **self.extra.get(provider_name, {})}
             if only is not None and provider_name not in only:
                 continue
             if groups is not None and entry.get("group") not in groups:

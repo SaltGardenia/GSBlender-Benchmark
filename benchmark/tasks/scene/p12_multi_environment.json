@@ -99,6 +99,12 @@
     "time_limit_s": 300.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "render",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -116,7 +122,15 @@
         "studio_white",
         "studio_dark",
         "outdoor"
-      ]
+      ],
+      "evidence": {
+        "mode": "deliverables",
+        "require_asset_change": false,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": false,
+        "require_target_coverage": false
+      }
     }
   },
   "ground_truth": {

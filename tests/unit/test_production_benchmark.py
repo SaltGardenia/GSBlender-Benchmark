@@ -467,6 +467,48 @@ def test_report_surfaces_internal_evaluator_errors():
     assert board.to_dict()["evaluator_errors"][task.task_id]["repair"] == "RuntimeError: kaboom"
 
 
+def test_report_surfaces_coverage_evidence_and_profile():
+    """S_total 必须和覆盖率一起报：not_evaluable 不能被平均成低分。"""
+    from gsblender_benchmark.core.runner import TaskOutcome
+    from gsblender_benchmark.reports.metrics import compute_scores
+
+    task = _gc_task("g01")
+    ok = EvaluationResult(
+        task_id=task.task_id,
+        evaluator="x",
+        metrics={"evidence": {"evidence_level": "E3"}},
+        primary_metric="overall",
+        score=0.8,
+        passed=True,
+    )
+    skipped = EvaluationResult.skipped(task.task_id, "x", "missing_final_asset")
+    board = compute_scores(
+        [
+            TaskOutcome(task=task, status="ok", result=ok, environment={"asset_tier": "synthetic"}),
+            TaskOutcome(
+                task=task,
+                status="skipped",
+                result=skipped,
+                reason="missing_final_asset",
+                environment={"asset_tier": "production"},
+            ),
+        ]
+    )
+
+    assert board.scoreable_rate == 0.5
+    assert board.evaluation_coverage == 0.5
+    assert board.not_evaluable_reasons == {"missing_final_asset": 1}
+    assert board.evidence_levels == {"E3": 1, "unknown": 1}
+    assert board.toolset_profiles == {task.constraints.toolset_profile: 2}
+    assert board.asset_tiers == {"production": 1, "synthetic": 1}
+    assert board.tier_mixed is True
+    data = board.to_dict()
+    assert data["scoreable_rate"] == 0.5
+    assert data["not_evaluable_reasons"]["missing_final_asset"] == 1
+    assert data["asset_tiers"] == {"production": 1, "synthetic": 1}
+    assert data["tier_mixed"] is True
+
+
 def test_grand_challenge_evaluation_is_reproducible():
     """同一份 record 跑两次必须得到完全相同的分数与指标。
 

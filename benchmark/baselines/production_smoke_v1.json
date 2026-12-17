@@ -1,0 +1,51 @@
+{
+  "schema_version": "benchmark-baseline/v1",
+  "baseline_id": "production_smoke_v1",
+  "date": "2026-12-17",
+  "source": "scripts/production_smoke.py (local, data/ not tracked)",
+  "environment": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python": "3.12.10",
+    "cpu_count": 32,
+    "gpu": null,
+    "blender": null,
+    "renderer": "numpy",
+    "resolution": 48
+  },
+  "manifest": "benchmark/datasets/manifests/production_smoke.json",
+  "asset_tier": "production",
+  "assets": [
+    {
+      "asset_id": "prod_smoke_typewriter",
+      "gaussian_count": 262144,
+      "stages_s": {
+        "load": 0.4639,
+        "save_npz": 2.1819,
+        "roundtrip_ply": 0.4624,
+        "edit_material": 0.0904,
+        "render": 0.5424,
+        "evaluate": 6.1567
+      },
+      "tracemalloc_peak_mb": 1027.24,
+      "rss_peak_mb": 542.6,
+      "evaluation": {"score": 1.0, "evidence_level": "E3", "passed": true}
+    },
+    {
+      "asset_id": "prod_smoke_interior_0001",
+      "gaussian_count": 927067,
+      "stages_s": {
+        "load": 1.763,
+        "save_npz": 25.6356,
+        "roundtrip_ply": 2.2661,
+        "edit_material": 0.3984,
+        "render": 2.2913,
+        "evaluate": 12.7074
+      },
+      "tracemalloc_peak_mb": 3588.73,
+      "rss_peak_mb": 994.75,
+      "evaluation": {"score": 1.0, "evidence_level": "E3", "passed": true}
+    }
+  ],
+  "wall_time_s": 56.324,
+  "note": "自洽冒烟：GT 与 Agent 侧结果同源，只验证 load→convert→edit→render→evaluate 管线；分数不代表模型能力，也不进入官方榜单。"
+}

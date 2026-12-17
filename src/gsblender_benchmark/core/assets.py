@@ -42,6 +42,12 @@ class AssetEntry:
     path: str | None = None
     blend_file: str | None = None
     renderer: str | None = None
+    #: 资产格式：benchmark（xyz）/ gsblender（position + sidecar）/ ply（3DGS）。
+    format: str = "benchmark"
+    #: GSBlender 区域 sidecar 路径（format=gsblender 时可选）。
+    sidecar: str | None = None
+    #: 资产层级：synthetic / production；报告按 tier 分开统计，禁止跨层比较。
+    tier: str = "synthetic"
     tags: list[str] = field(default_factory=list)
     inline: dict[str, Any] | None = None
     checkpoints: list[dict[str, Any]] = field(default_factory=list)
@@ -54,6 +60,9 @@ class AssetEntry:
             "path": self.path,
             "blend_file": self.blend_file,
             "renderer": self.renderer,
+            "format": self.format,
+            "sidecar": self.sidecar,
+            "tier": self.tier,
             "tags": list(self.tags),
             "checkpoints": copy.deepcopy(self.checkpoints),
         }
@@ -64,13 +73,17 @@ class AssetEntry:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], root: Path) -> AssetEntry:
-        known = {"asset_id", "representation", "path", "blend_file", "renderer", "tags", "inline", "checkpoints"}
+        known = {"asset_id", "representation", "path", "blend_file", "renderer", "format", "sidecar", "tier", "tags", "inline", "checkpoints"}
+        tier = str(data.get("tier") or ("production" if data.get("kind") == "production" else "synthetic"))
         return cls(
             asset_id=str(data["asset_id"]),
             representation=str(data.get("representation", "3DGS")),
             path=_resolve(data.get("path"), root),
             blend_file=_resolve(data.get("blend_file"), root),
             renderer=data.get("renderer"),
+            format=str(data.get("format") or "benchmark"),
+            sidecar=_resolve(data.get("sidecar"), root),
+            tier=tier,
             tags=list(data.get("tags") or []),
             inline=data.get("inline"),
             checkpoints=copy.deepcopy(data.get("checkpoints") or []),
@@ -78,14 +91,16 @@ class AssetEntry:
         )
 
     def materialize(self) -> GaussianAsset:
-        """加载资产。内联数据优先（可在内存中构造小资产），否则读取 npz。"""
+        """加载资产。内联数据优先（可在内存中构造小资产），否则读取 npz / gsblender / ply。"""
+        extra = copy.deepcopy(self.extra)
+        extra.setdefault("tier", self.tier)
         metadata = AssetMetadata(
             asset_id=self.asset_id,
             representation=self.representation,
             blend_file=self.blend_file,
             renderer=self.renderer,
             tags=list(self.tags),
-            extra=copy.deepcopy(self.extra),
+            extra=extra,
         )
         if self.inline is not None:
             asset = asset_from_dict(self.inline, metadata=metadata)
@@ -101,6 +116,18 @@ class AssetEntry:
                 f"asset '{self.asset_id}' not found at {path}. "
                 "数据集未下载时相关任务会被跳过（runner 默认 on_missing_asset=skip）。"
             )
+        if self.format == "gsblender":
+            from .exchange import load_external_asset
+
+            asset = load_external_asset(path, sidecar=self.sidecar, metadata=metadata)
+            return asset
+        if self.format == "ply":
+            from .ply import load_ply
+
+            asset = load_ply(path, asset_id=self.asset_id, tier=self.tier)
+            asset.metadata.tags = list(self.tags)
+            asset.metadata.extra.update(extra)
+            return asset
         asset = GaussianAsset.from_npz(path, metadata)
         return asset
 

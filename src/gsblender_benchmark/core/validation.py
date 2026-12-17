@@ -15,9 +15,11 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from .deliverables import load_deliverable_registry
 from .task import (
     LATENT_GT_KEYS,
     TASK_ID_RE,
+    TOOLSET_PROFILES,
     BenchmarkTask,
     Category,
     Difficulty,
@@ -211,6 +213,31 @@ class TaskValidator:
             constraints = data.get("constraints") or {}
             if constraints.get("read_only", False) and not constraints.get("allowed_tools"):
                 warnings.append("read_only task without allowed_tools list")
+            profile = constraints.get("toolset_profile")
+            if profile is not None and profile not in TOOLSET_PROFILES:
+                errors.append(f"constraints.toolset_profile '{profile}' not in {sorted(TOOLSET_PROFILES)}")
+            budget_policy = constraints.get("budget_policy", "official")
+            if budget_policy not in {"official", "integration"}:
+                errors.append(f"constraints.budget_policy '{budget_policy}' must be official or integration")
+            registry = load_deliverable_registry()
+            known_deliverables = set((registry.get("deliverables") or {}).keys())
+            if known_deliverables:
+                for item in data.get("input", {}).get("deliverables") or []:
+                    name = item if isinstance(item, str) else (item.get("name") if isinstance(item, dict) else None)
+                    if name and str(name) not in known_deliverables:
+                        errors.append(f"unknown deliverable '{name}' (not in benchmark/deliverables/registry.json)")
+            evaluation_options = (data.get("evaluation") or {}).get("options") or {}
+            evidence = evaluation_options.get("evidence")
+            if evidence is not None and not isinstance(evidence, dict):
+                errors.append("evaluation.options.evidence must be an object")
+            elif isinstance(evidence, dict):
+                mode = evidence.get("mode")
+                if mode is not None and mode not in {"asset_edit", "deliverables", "trace", "hybrid"}:
+                    errors.append(f"evaluation.options.evidence.mode '{mode}' is not supported")
+                if evidence.get("require_target_coverage") and not (
+                    constraints.get("target_regions") or constraints.get("target_assets") or data.get("ground_truth", {}).get("target_assets")
+                ):
+                    warnings.append("evidence.require_target_coverage is on but task has no target_regions/target_assets")
             # 生产任务必须是复合任务：K 次工具调用之内无法完成（开发清单 §一 核心思路）。
             min_calls = (data.get("ground_truth") or {}).get("min_tool_calls")
             if isinstance(min_calls, int) and min_calls < 2:

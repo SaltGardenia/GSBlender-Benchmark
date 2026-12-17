@@ -109,6 +109,14 @@
     "time_limit_s": 240.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "diagnose",
+      "decompose",
+      "structure",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -121,7 +129,16 @@
     "evaluator": "component_decomposition",
     "primary_metric": "overall",
     "pass_threshold": 0.7,
-    "options": {}
+    "options": {
+      "evidence": {
+        "mode": "hybrid",
+        "require_asset_change": true,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": false,
+        "require_target_coverage": true
+      }
+    }
   },
   "ground_truth": {
     "region_keys": [

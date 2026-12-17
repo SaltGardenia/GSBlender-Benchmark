@@ -132,6 +132,19 @@ class ScoreBoard:
     #: 评测器自身崩溃：``task_id -> {位置: 错误信息}``。子评测器抛异常时任务不会
     #: 变成 ``failed``，分数却因此偏低——不在报告里显式列出来就会被当成「模型做得差」。
     evaluator_errors: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: 可评任务 / 全部任务；只报 S_total 不报覆盖率会掩盖「没跑出资产」。
+    evaluation_coverage: float = 0.0
+    scoreable_rate: float = 0.0
+    not_evaluable_reasons: dict[str, int] = field(default_factory=dict)
+    #: 证据等级分布（E0–E3）与工具集 profile 分布。
+    evidence_levels: dict[str, int] = field(default_factory=dict)
+    toolset_profiles: dict[str, int] = field(default_factory=dict)
+    #: 资产层级分布（synthetic / production）；混合层级时报告必须禁止横向比较。
+    asset_tiers: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def tier_mixed(self) -> bool:
+        return len([tier for tier in self.asset_tiers if tier != "unknown"]) > 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -150,6 +163,13 @@ class ScoreBoard:
             "failure_reasons": dict(self.failure_reasons),
             "status_counts": dict(self.status_counts),
             "evaluator_errors": {k: dict(v) for k, v in self.evaluator_errors.items()},
+            "evaluation_coverage": self.evaluation_coverage,
+            "scoreable_rate": self.scoreable_rate,
+            "not_evaluable_reasons": dict(self.not_evaluable_reasons),
+            "evidence_levels": dict(self.evidence_levels),
+            "toolset_profiles": dict(self.toolset_profiles),
+            "asset_tiers": dict(self.asset_tiers),
+            "tier_mixed": self.tier_mixed,
         }
 
 
@@ -251,6 +271,7 @@ def compute_scores(
             **(aggregate(vals) if vals else {"n": 0, "mean": None}),
         }
     dimensions = _dimension_summary(outcomes)
+    evaluation_coverage, not_evaluable_reasons = _coverage(outcomes)
     by_representation: dict[str, dict[str, Any]] = {}
     for rep in sorted({getattr(o.task.representation, "value", o.task.representation) for o in outcomes}):
         subset = [o for o in outcomes if getattr(o.task.representation, "value", o.task.representation) == rep]
@@ -274,7 +295,58 @@ def compute_scores(
         failure_reasons=_count_by(outcomes, "reason", fallback=_reason_of),
         status_counts=_count_by(outcomes, "status"),
         evaluator_errors=_evaluator_errors(outcomes),
+        evaluation_coverage=evaluation_coverage,
+        scoreable_rate=evaluation_coverage,
+        not_evaluable_reasons=not_evaluable_reasons,
+        evidence_levels=_evidence_levels(outcomes),
+        toolset_profiles=_toolset_profiles(outcomes),
+        asset_tiers=_asset_tiers(outcomes),
     )
+
+
+def _coverage(outcomes: list[Any]) -> tuple[float, dict[str, int]]:
+    total = len(outcomes)
+    if not total:
+        return 0.0, {}
+    scoreable = 0
+    reasons: dict[str, int] = {}
+    for outcome in outcomes:
+        result = getattr(outcome, "result", None)
+        if result is not None and not getattr(result, "skipped_reason", None):
+            scoreable += 1
+        else:
+            reason = getattr(outcome, "reason", None) or getattr(result, "skipped_reason", None) or getattr(outcome, "status", "unknown")
+            reasons[str(reason)] = reasons.get(str(reason), 0) + 1
+    return scoreable / total, dict(sorted(reasons.items()))
+
+
+def _evidence_levels(outcomes: Iterable[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for outcome in outcomes:
+        result = getattr(outcome, "result", None)
+        metrics = getattr(result, "metrics", None) or {}
+        level = (metrics.get("evidence") or {}).get("evidence_level") if isinstance(metrics.get("evidence"), dict) else None
+        level = str(level or "unknown")
+        counts[level] = counts.get(level, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _toolset_profiles(outcomes: Iterable[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for outcome in outcomes:
+        task = getattr(outcome, "task", None)
+        profile = getattr(getattr(task, "constraints", None), "toolset_profile", None) or "unknown"
+        counts[str(profile)] = counts.get(str(profile), 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _asset_tiers(outcomes: Iterable[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for outcome in outcomes:
+        environment = getattr(outcome, "environment", None) or {}
+        tier = str(environment.get("asset_tier") or "unknown")
+        counts[tier] = counts.get(tier, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def _evaluator_errors(outcomes: Iterable[Any]) -> dict[str, dict[str, str]]:

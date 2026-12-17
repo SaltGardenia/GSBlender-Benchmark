@@ -102,6 +102,14 @@
     "time_limit_s": 300.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "decompose",
+      "animation",
+      "render",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -115,7 +123,15 @@
     "primary_metric": "overall",
     "pass_threshold": 0.7,
     "options": {
-      "max_collision_rate": 0.0
+      "max_collision_rate": 0.0,
+      "evidence": {
+        "mode": "hybrid",
+        "require_asset_change": true,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": false,
+        "require_target_coverage": true
+      }
     }
   },
   "ground_truth": {
