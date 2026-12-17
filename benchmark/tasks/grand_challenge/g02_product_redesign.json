@@ -106,6 +106,15 @@
     "time_limit_s": 440.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "inspect",
+      "material_edit",
+      "render",
+      "version",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -141,7 +150,15 @@
         "inspect",
         "material",
         "deliver"
-      ]
+      ],
+      "evidence": {
+        "mode": "hybrid",
+        "require_asset_change": true,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": true,
+        "require_target_coverage": true
+      }
     }
   },
   "ground_truth": {

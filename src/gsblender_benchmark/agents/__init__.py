@@ -12,12 +12,16 @@
 ``constraints``（允许清单、只读、预算），时间和工具调用都会记录到轨迹里。
 """
 
+from .contract_source import Contract, ContractToolSource, load_contract
 from .random_agent import RandomAgent
 from .registry import AGENTS, build_agent, register_agent
 from .rule_based import RuleBasedAgent
 from .vlm import ClosedLoopAgent, MultiStepVLMAgent, SingleStepVLMAgent, StaticVLMResponder
 
 __all__ = [
+    "Contract",
+    "ContractToolSource",
+    "load_contract",
     "RandomAgent",
     "RuleBasedAgent",
     "SingleStepVLMAgent",

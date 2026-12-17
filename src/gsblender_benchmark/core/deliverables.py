@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 __all__ = [
@@ -28,11 +29,30 @@ __all__ = [
     "Deliverable",
     "DeliverableRegistry",
     "published_deliverables",
+    "DEFAULT_DELIVERABLE_REGISTRY",
+    "load_deliverable_registry",
 ]
 
 
 #: 交付工具名（契约的一部分，见 GSBlender ``contract.json``）。
 DELIVERABLE_TOOL = "publish_deliverable"
+
+#: 仓库内的交付物注册表（任务、Evaluator、报告共用同一份名字/类型/别名）。
+DEFAULT_DELIVERABLE_REGISTRY = Path(__file__).resolve().parents[3] / "benchmark" / "deliverables" / "registry.json"
+
+
+def load_deliverable_registry(path: str | Path | None = None) -> dict[str, Any]:
+    """读取交付物注册表；不存在时返回空表（离线单测不依赖仓库布局）。"""
+    p = Path(path) if path is not None else DEFAULT_DELIVERABLE_REGISTRY
+    if not p.is_file():
+        return {"schema_version": "benchmark-deliverables/v1", "deliverables": {}}
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"deliverable registry must be an object: {p}")
+    items = raw.get("deliverables")
+    if not isinstance(items, dict):
+        raise ValueError(f"deliverable registry.deliverables must be an object: {p}")
+    return raw
 
 
 @dataclass

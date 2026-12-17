@@ -1,0 +1,29 @@
+{
+  "schema_version": "benchmark-baseline/v1",
+  "baseline_id": "exp2_v9",
+  "date": "2026-12-17",
+  "source": "EXP2 Harness GUI -> in-process GSBlender (external rerun)",
+  "repos": {
+    "GSBlender": "b844dac",
+    "GSBlender-Harness": "0ae699c",
+    "GSBlender-Benchmark": "7122c4c"
+  },
+  "model": "deepseek-v4-1-flash-261017",
+  "tasks": 21,
+  "status": {
+    "terminated": 13,
+    "budget_exceeded": 5,
+    "acceptance_failed": 3
+  },
+  "harness_acceptance_passed": 0,
+  "benchmark_s_total_runs": 0,
+  "tool_calls": 351,
+  "failed_calls": 74,
+  "blocked_calls": 4,
+  "tokens_in": 1712334,
+  "tokens_out": 298958,
+  "duration_s": 2417.9,
+  "final_assets": 6,
+  "protected_material_changed": 0,
+  "note": "只保留聚合元数据；逐 run 证据在 EXP2 本地目录，不入库。"
+}

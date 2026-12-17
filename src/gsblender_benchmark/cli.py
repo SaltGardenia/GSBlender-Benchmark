@@ -7,6 +7,7 @@
 * ``replay``     —— Exact Replay 并输出一致性报告
 * ``compare``    —— 对比两条轨迹
 * ``leaderboard``—— 生成 / 导入排行榜
+* ``evaluate-run`` —— 评测一个外部 run 目录（Harness / 第三方 Agent）
 * ``validate``   —— 校验任务、划分与资产 GT
 * ``list``       —— 列出任务、Agent、评测器、指标
 """
@@ -80,6 +81,25 @@ def build_parser() -> argparse.ArgumentParser:
     lb.add_argument("--evaluation-mode", default="agent", choices=["model", "agent"])
     lb.add_argument("--out", default=None, help="markdown output path")
 
+    ev = sub.add_parser("evaluate-run", help="evaluate an external run directory")
+    ev.add_argument("--task", required=True, help="task JSON file")
+    ev.add_argument("--run-dir", required=True, help="run directory with run_report.json/trace.jsonl/final_asset.npz")
+    ev.add_argument("--asset-library", default="benchmark/datasets/asset_library.json")
+    ev.add_argument("--contract", default=None, help="optional contract.json (parameters/effect/stage)")
+    ev.add_argument("--stage-map", default=None, help="optional JSON file mapping tool -> stage")
+    ev.add_argument("--profile", default=None, help="toolset profile override (benchmark-24/gsblender-311/custom)")
+    ev.add_argument("--sidecar", default=None, help="optional region sidecar path")
+    ev.add_argument("--align", choices=["xyz", "index"], default="xyz")
+    ev.add_argument("--atol", type=float, default=1e-6)
+    ev.add_argument("--out", default=None, help="write JSON report here")
+
+    evs = sub.add_parser("evaluate-runs", help="evaluate a manifest of external run directories")
+    evs.add_argument("--manifest", required=True, help="JSON list of {task, run_dir, profile?}")
+    evs.add_argument("--asset-library", default="benchmark/datasets/asset_library.json")
+    evs.add_argument("--contract", default=None)
+    evs.add_argument("--out", default=None, help="write JSON report here")
+    evs.add_argument("--markdown", default=None, help="write Markdown report here")
+
     val = sub.add_parser("validate", help="validate tasks, splits and assets")
     val.add_argument("--tasks", default="benchmark/tasks")
     val.add_argument("--strict", action="store_true")
@@ -119,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    handler = globals().get(f"_cmd_{args.command}")
+    handler = globals().get(f"_cmd_{args.command.replace('-', '_')}")
     if handler is None:
         parser.error(f"unknown command {args.command}")
     return int(handler(args) or 0)
@@ -160,6 +180,107 @@ def _build_agent_factory(agent_spec: str | None, config: dict[str, Any] | None) 
         cfg = dict(config["agent"])
         return lambda: build_agent(cfg)
     return lambda: build_agent({"type": "rule-based"})
+
+
+def _cmd_evaluate_run(args: argparse.Namespace) -> int:
+    from .core.assets import AssetLibrary
+    from .core.validation import load_task
+    from .ingest.external_run import ExternalRunAdapter
+
+    task = load_task(args.task)
+    library = AssetLibrary.load(Path(args.asset_library), root=Path.cwd())
+    contract = None
+    if args.contract:
+        from .agents.contract_source import load_contract
+
+        contract = load_contract(args.contract)
+    stage_map = None
+    if args.stage_map:
+        from .utils import load_json
+
+        raw = load_json(args.stage_map)
+        stage_map = {str(k): str(v) for k, v in (raw or {}).items()}
+    evaluation = ExternalRunAdapter(
+        task,
+        args.run_dir,
+        library,
+        contract=contract,
+        stage_map=stage_map,
+        profile=args.profile,
+        sidecar=args.sidecar,
+        align=args.align,
+        atol=args.atol,
+    ).evaluate()
+    if args.out:
+        evaluation.write(args.out)
+    data = evaluation.to_dict()
+    print(
+        f"{data['task_id']}: status={data['evaluation_status']} "
+        f"benchmark={data['benchmark_status']} evidence={data['evidence_level']} "
+        f"score={data['score']}"
+    )
+    if data.get("not_evaluable_reason"):
+        print(f"  not_evaluable: {data['not_evaluable_reason']}", file=sys.stderr)
+    if data.get("error"):
+        print(f"  error: {data['error']}", file=sys.stderr)
+    if args.out:
+        print(f"report: {args.out}")
+    if data["evaluation_status"] == "evaluator_error":
+        return 3
+    if data["evaluation_status"] == "not_evaluable":
+        return 2
+    return 0
+
+
+def _cmd_evaluate_runs(args: argparse.Namespace) -> int:
+    from .core.assets import AssetLibrary
+    from .core.validation import load_task
+    from .ingest.external_run import ExternalRunAdapter
+    from .ingest.report import summarize_external, write_external_report
+    from .utils import load_json
+
+    manifest = load_json(args.manifest)
+    items = manifest.get("runs") if isinstance(manifest, dict) else manifest
+    if not isinstance(items, list):
+        print("error: manifest must be a list or {runs: [...]}", file=sys.stderr)
+        return 1
+    library = AssetLibrary.load(Path(args.asset_library), root=Path.cwd())
+    contract = None
+    if args.contract:
+        from .agents.contract_source import load_contract
+
+        contract = load_contract(args.contract)
+    evaluations = []
+    for item in items:
+        if not isinstance(item, dict) or not item.get("task") or not item.get("run_dir"):
+            print(f"error: invalid manifest item: {item!r}", file=sys.stderr)
+            return 1
+        task = load_task(item["task"])
+        evaluations.append(
+            ExternalRunAdapter(
+                task,
+                item["run_dir"],
+                library,
+                contract=contract,
+                profile=item.get("profile"),
+                sidecar=item.get("sidecar"),
+                align=item.get("align", "xyz"),
+            ).evaluate()
+        )
+    if args.out:
+        report = write_external_report(evaluations, args.out)
+    else:
+        report = summarize_external(evaluations)
+    if args.markdown:
+        Path(args.markdown).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.markdown).write_text(report.to_markdown(), encoding="utf-8")
+    print(
+        f"runs={report.total} scoreable={report.scoreable} coverage={report.evaluation_coverage:.1%} "
+        f"mean={report.mean_score} not_evaluable={report.not_evaluable} evaluator_error={report.evaluator_error}"
+    )
+    if report.evaluator_error:
+        return 3
+    return 0
 
 
 def _cmd_run(args: argparse.Namespace) -> int:

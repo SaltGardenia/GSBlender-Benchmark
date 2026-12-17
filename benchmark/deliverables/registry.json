@@ -1,0 +1,250 @@
+{
+  "schema_version": "benchmark-deliverables/v1",
+  "deliverables": {
+    "animation": {
+      "type": "animation",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "back": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "blender_project": {
+      "type": "project_bundle",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "comparison_report": {
+      "type": "report",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "components": {
+      "type": "component_partition",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "connections": {
+      "type": "connection_graph",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "detail": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "diagnosis": {
+      "type": "diagnosis",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "disassembly_order": {
+      "type": "order_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "explode_offsets": {
+      "type": "offset_map",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "exploded_view": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "exports": {
+      "type": "export_set",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "fixed": {
+      "type": "fix_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "frames": {
+      "type": "render_sequence",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "hero": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "hierarchy": {
+      "type": "hierarchy",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "history": {
+      "type": "operation_history",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "issues": {
+      "type": "issue_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "lighting": {
+      "type": "lighting_setup",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "material_library": {
+      "type": "material_library",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "materials": {
+      "type": "material_map",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "metadata": {
+      "type": "metadata",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "missing_regions": {
+      "type": "region_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "numbering": {
+      "type": "label_map",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "optimized_asset": {
+      "type": "asset_export",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "outdoor": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "package": {
+      "type": "package_bundle",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "pivots": {
+      "type": "pivot_set",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "preview": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "priority": {
+      "type": "priority_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "provenance": {
+      "type": "provenance",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "reference": {
+      "type": "reference_image",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "region_decisions": {
+      "type": "decision_map",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "remaining": {
+      "type": "issue_list",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "repaired_asset": {
+      "type": "asset_export",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "report": {
+      "type": "report",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "reset_animation": {
+      "type": "animation",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "rollback": {
+      "type": "rollback_record",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "scene_layout": {
+      "type": "scene_layout",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "scene_variants": {
+      "type": "render_set",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "studio_dark": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "studio_earbud": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "studio_lamp": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "studio_speaker": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "studio_white": {
+      "type": "render",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "transform_probes": {
+      "type": "transform_probe_set",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "variant_renders": {
+      "type": "render_set",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "verification": {
+      "type": "verification_report",
+      "auto_ok": false,
+      "aliases": []
+    },
+    "versions": {
+      "type": "version_set",
+      "auto_ok": false,
+      "aliases": []
+    }
+  }
+}

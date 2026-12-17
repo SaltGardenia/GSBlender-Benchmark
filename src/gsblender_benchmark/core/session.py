@@ -89,6 +89,17 @@ class ToolSpec:
     requires_write: bool = False
     reversible: bool = True
     stage: str | None = None
+    #: 工具对资产/会话的影响类别：``read | asset | session | external``。
+    #: 只有 ``asset`` 才算「资产被编辑」的证据；相机/灯光/checkpoint/导出不能拿它冒充。
+    effect: str = "read"
+    #: 调用前置条件（能力名或工具名）；由 contract 提供，Benchmark 只检查/提示，不自动执行。
+    preconditions: tuple[str, ...] = ()
+    #: 审批前置：``none | request_action_approval``。
+    approval: str = "none"
+    #: 枚举参数的合法值（相机、preset、区域名等）。
+    enums: dict[str, list[Any]] = field(default_factory=dict)
+    #: contract 来源：``contract | snapshot | signature_fallback | unknown``。
+    contract_source: str = "unknown"
 
     @property
     def read_only(self) -> bool:
@@ -109,6 +120,11 @@ class ToolSpec:
             "mutating": self.mutating,
             "reversible": self.reversible,
             "read_only": self.read_only,
+            "effect": self.effect,
+            "preconditions": list(self.preconditions),
+            "approval": self.approval,
+            "enums": dict(self.enums),
+            "contract_source": self.contract_source,
         }
 
 
@@ -298,6 +314,17 @@ class SessionRecord:
     task_stage_map: dict[str, str] = field(default_factory=dict)
     #: Agent 通过 ``publish_deliverable`` 登记的交付物（协议的唯一交付入口）。
     deliverables: list[dict[str, Any]] = field(default_factory=list)
+    #: 运行来源：in_process / harness / other。
+    run_source: str = "in_process"
+    #: 证据等级：E0–E3（见 ingest.external_run）。
+    evidence_level: str = "E3"
+    task_version: str = ""
+    toolset_profile: str = ""
+    contract_hash: str = ""
+    #: 证据来源：asset / gt / deliverables / trace。
+    provenance: dict[str, str] = field(default_factory=dict)
+    #: 非致命问题（缺 stage、legacy 交付、自动 report 等）。
+    warnings: list[str] = field(default_factory=list)
 
     # ---- 便捷访问 -------------------------------------------------------
     def successful_calls(self) -> list[ToolCallRecord]:
@@ -337,6 +364,13 @@ class SessionRecord:
             "tool_stage_map": dict(self.tool_stage_map),
             "task_stage_map": dict(self.task_stage_map),
             "deliverables": [dict(d) for d in self.deliverables],
+            "run_source": self.run_source,
+            "evidence_level": self.evidence_level,
+            "task_version": self.task_version,
+            "toolset_profile": self.toolset_profile,
+            "contract_hash": self.contract_hash,
+            "provenance": dict(self.provenance),
+            "warnings": list(self.warnings),
         }
 
 
@@ -401,6 +435,11 @@ def tool_spec_from_mapping(name: str, entry: dict[str, Any], handler: Callable[[
         requires_write=mutating,
         reversible=bool(reversible),
         stage=entry.get("stage") or entry.get("phase"),
+        effect=str(entry.get("effect") or ("asset" if mutating else "read")),
+        preconditions=tuple(str(v) for v in (entry.get("preconditions") or ())),
+        approval=str(entry.get("approval") or "none"),
+        enums={str(k): list(v) for k, v in dict(entry.get("enums") or {}).items() if isinstance(v, (list, tuple))},
+        contract_source=str(entry.get("contract_source") or "unknown"),
     )
 
 

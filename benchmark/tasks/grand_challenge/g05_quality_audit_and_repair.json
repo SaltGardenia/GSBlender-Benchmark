@@ -99,6 +99,14 @@
     "time_limit_s": 320.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "diagnose",
+      "repair",
+      "verify",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -112,7 +120,15 @@
     "primary_metric": "overall",
     "pass_threshold": 0.7,
     "options": {
-      "reference_image": null
+      "reference_image": null,
+      "evidence": {
+        "mode": "deliverables",
+        "require_asset_change": false,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": true,
+        "require_target_coverage": false
+      }
     }
   },
   "ground_truth": {

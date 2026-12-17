@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -37,6 +38,9 @@ __all__ = [
     "TASK_ID_RE",
     "Variant",
     "PRODUCTION_DIMENSIONS",
+    "DEFAULT_TOOLSET_PROFILE",
+    "TOOLSET_PROFILES",
+    "effective_budget",
 ]
 
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{2,127}$")
@@ -254,6 +258,14 @@ class Constraints:
     time_limit_s: float | None = None
     max_cost: float | None = None
     numeric_tolerance: float = 1e-6
+    #: 任务面向的工具集档位：benchmark-24 / gsblender-311 / custom。
+    toolset_profile: str | None = None
+    #: official = 官方榜单；integration = 外部工具集联调（不参与官方排名）。
+    budget_policy: str = "official"
+    #: 语义能力（decompose/material_edit/render/deliver），不绑定具体工具名。
+    required_capabilities: list[str] = field(default_factory=list)
+    #: 多资产任务公开的 asset_id 列表；逐资产 GT 放在 ground_truth.target_assets。
+    target_assets: list[str] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)
 
     def tool_allowed(self, tool: str) -> bool:
@@ -274,6 +286,10 @@ class Constraints:
             "time_limit_s": self.time_limit_s,
             "max_cost": self.max_cost,
             "numeric_tolerance": self.numeric_tolerance,
+            "toolset_profile": self.toolset_profile,
+            "budget_policy": self.budget_policy,
+            "required_capabilities": list(self.required_capabilities),
+            "target_assets": list(self.target_assets),
         }
         out.update(copy.deepcopy(self.extra))
         return out
@@ -291,6 +307,10 @@ class Constraints:
             "time_limit_s",
             "max_cost",
             "numeric_tolerance",
+            "toolset_profile",
+            "budget_policy",
+            "required_capabilities",
+            "target_assets",
         }
         extra = {k: v for k, v in data.items() if k not in known}
         return cls(
@@ -303,8 +323,51 @@ class Constraints:
             time_limit_s=data.get("time_limit_s"),
             max_cost=data.get("max_cost"),
             numeric_tolerance=float(data.get("numeric_tolerance", 1e-6)),
+            toolset_profile=data.get("toolset_profile"),
+            budget_policy=str(data.get("budget_policy") or "official"),
+            required_capabilities=list(data.get("required_capabilities") or []),
+            target_assets=list(data.get("target_assets") or []),
             extra=extra,
         )
+
+
+#: 默认工具集档位（官方任务按 24 工具代理的预算设计）。
+DEFAULT_TOOLSET_PROFILE = "benchmark-24"
+
+#: 档位策略：declared 预算为 0 时使用 floor；否则取 max(floor, multiplier × declared)。
+TOOLSET_PROFILES: dict[str, dict[str, float]] = {
+    "benchmark-24": {"call_floor": 0, "call_multiplier": 1.0, "time_floor": 0.0, "time_multiplier": 1.0},
+    "gsblender-311": {"call_floor": 120, "call_multiplier": 2.5, "time_floor": 900.0, "time_multiplier": 3.0},
+    "custom": {"call_floor": 0, "call_multiplier": 1.0, "time_floor": 0.0, "time_multiplier": 1.0},
+}
+
+
+def effective_budget(task: BenchmarkTask, profile: str | None = None) -> dict[str, Any]:
+    """按工具集档位返回生效预算，并保留原始预算用于报告。
+
+    ``gsblender-311`` 是集成档位：120 次调用 / 900 s 起，再按任务声明预算放大。
+    它不参与官方榜单；同一任务在不同 profile 下的分数不能横向比较。
+    """
+    constraints = task.constraints
+    name = str(profile or constraints.toolset_profile or DEFAULT_TOOLSET_PROFILE)
+    policy = TOOLSET_PROFILES.get(name, TOOLSET_PROFILES["custom"])
+    declared_calls = constraints.max_tool_calls
+    declared_time = constraints.time_limit_s
+    if name == "gsblender-311":
+        calls = int(max(policy["call_floor"], math.ceil((declared_calls or 0) * policy["call_multiplier"])))
+        time_s = float(max(policy["time_floor"], (declared_time or 0.0) * policy["time_multiplier"]))
+    else:
+        calls = declared_calls
+        time_s = declared_time
+    return {
+        "profile": name,
+        "budget_policy": constraints.budget_policy,
+        "declared_tool_calls": declared_calls,
+        "declared_time_limit_s": declared_time,
+        "effective_tool_calls": calls,
+        "effective_time_limit_s": time_s,
+        "official": constraints.budget_policy == "official" and name == DEFAULT_TOOLSET_PROFILE,
+    }
 
 
 @dataclass
