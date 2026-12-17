@@ -58,6 +58,9 @@ jobs:
       - name: Unit / integration / e2e tests
         run: python -m pytest -q --timeout=300
 
+      - name: Validate tasks (strict)
+        run: python -m gsblender_benchmark.cli validate --tasks benchmark/tasks --strict
+
       - name: Production benchmark smoke test
         # 无 GPU / 无 Blender 下跑通完整闭环：校验数据集 → 两个 baseline → 报告 → Leaderboard → Exact Replay
         run: |

@@ -95,6 +95,13 @@
     "time_limit_s": 200.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "optimize",
+      "render",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -109,7 +116,15 @@
     "pass_threshold": 0.65,
     "options": {
       "target_ratio": 0.6,
-      "min_silhouette": 0.8
+      "min_silhouette": 0.8,
+      "evidence": {
+        "mode": "hybrid",
+        "require_asset_change": true,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": false,
+        "require_target_coverage": false
+      }
     }
   },
   "ground_truth": {

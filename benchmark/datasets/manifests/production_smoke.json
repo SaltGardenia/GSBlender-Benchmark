@@ -1,0 +1,24 @@
+{
+  "schema_version": "benchmark-production-smoke/v1",
+  "note": "生产资产冒烟清单；数据不入库，路径相对仓库根目录。仅供 M6 性能/转换冒烟，不进入官方榜单。",
+  "assets": [
+    {
+      "asset_id": "prod_smoke_typewriter",
+      "tier": "production",
+      "representation": "3DGS",
+      "format": "ply",
+      "path": "data/assets/ply/splatset-objects/01_typewriter/typewriter_generated.ply",
+      "license": "see data/assets/README.md",
+      "smoke_only": true
+    },
+    {
+      "asset_id": "prod_smoke_interior_0001",
+      "tier": "production",
+      "representation": "3DGS",
+      "format": "ply",
+      "path": "data/assets/ply/interiorgs-scenes/11_interiorgs_0001_839920/0001_839920/3dgs.ply",
+      "license": "see data/assets/README.md",
+      "smoke_only": true
+    }
+  ]
+}

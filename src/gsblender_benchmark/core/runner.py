@@ -618,7 +618,11 @@ class BenchmarkRunner:
 
         outcome.session_stats = record.stats.to_dict()
         outcome.agent = info
-        outcome.environment = self.environment
+        # tier 跟着资产走，而不是全局配置：正式资产与生产冒烟不能混在同一个均值里。
+        outcome.environment = {
+            **self.environment,
+            "asset_tier": str((asset.metadata.extra or {}).get("tier") or "synthetic"),
+        }
 
         status, reason = state.resolve(pre_eval=True)
         if reason in _PRERUN_FAILURE_REASONS:

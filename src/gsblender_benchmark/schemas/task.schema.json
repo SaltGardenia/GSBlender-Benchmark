@@ -107,6 +107,49 @@
         },
         "lighting": {
           "type": "object"
+        },
+        "deliverables": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "schema": {
+                    "type": "object"
+                  },
+                  "required": {
+                    "type": "boolean"
+                  },
+                  "aliases": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": true
+              }
+            ]
+          }
         }
       },
       "additionalProperties": true
@@ -196,6 +239,39 @@
           "type": "number",
           "minimum": 0,
           "default": 1e-06
+        },
+        "toolset_profile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "benchmark-24",
+            "gsblender-311",
+            "custom",
+            null
+          ],
+          "default": "benchmark-24"
+        },
+        "budget_policy": {
+          "type": "string",
+          "enum": [
+            "official",
+            "integration"
+          ],
+          "default": "official"
+        },
+        "required_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_assets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": true

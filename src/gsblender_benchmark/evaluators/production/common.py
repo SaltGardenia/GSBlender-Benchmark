@@ -34,6 +34,7 @@ from ...core.gaussian import GaussianAsset
 from ...core.session import SessionRecord
 from ...core.task import PRODUCTION_DIMENSIONS, BenchmarkTask
 from ..base import EvaluationResult
+from ..evidence import apply_evidence_gates, collect_evidence
 from ..gaussian.selection import _region_mask, extract_selection, parse_answer, session_changed_mask
 from ..metrics import boundary_f1, region_iou
 
@@ -527,7 +528,26 @@ def assemble(
     sources: dict[str, str] = {}
     # 固定维度表在前，映射里出现的自定义维度跟在其后：允许评测器定义自己的维度，
     # 但顺序稳定，不随 dict 插入顺序抖动。
-    extra_dims = [d for d in mapping if d not in PRODUCTION_DIMENSIONS]
+    # 同一指标来源只能计一次：Grand Challenge 曾同时写 structural_quality 与 structural，
+    # 导致 5 个维度被重复平均成 9 个键。
+    def _candidates(spec: Any) -> list[str]:
+        if isinstance(spec, str):
+            return [spec]
+        if isinstance(spec, (list, tuple)):
+            return [str(item) for item in spec if isinstance(item, str)]
+        return []
+
+    used_metrics: set[str] = set()
+    for dim in PRODUCTION_DIMENSIONS:
+        used_metrics.update(_candidates(mapping.get(dim)))
+    extra_dims: list[str] = []
+    for dim, spec in mapping.items():
+        if dim in PRODUCTION_DIMENSIONS:
+            continue
+        candidates = _candidates(spec)
+        if candidates and set(candidates) & used_metrics:
+            continue
+        extra_dims.append(dim)
     for dim in (*PRODUCTION_DIMENSIONS, *extra_dims):
         if dim in mapping:
             spec = mapping[dim]
@@ -593,7 +613,19 @@ def assemble(
             threshold = float((options.get("gate_thresholds") or {}).get(key, 0.5))
             gates[key] = {"value": float(value), "threshold": threshold, "passed": bool(float(value) >= threshold)}
 
-    gates_passed = all(g["passed"] for g in gates.values())
+    evidence = None
+    score_cap: float | None = None
+    if record is not None:
+        try:
+            evidence = collect_evidence(task, record)
+            gates, score_cap = apply_evidence_gates(metrics, task, evidence, gates=gates)
+            gates_passed = all(g["passed"] for g in gates.values())
+        except Exception as exc:  # 证据采集失败不能拖垮评测，但必须可见
+            metrics.setdefault("evidence_errors", []).append(f"{type(exc).__name__}: {exc}")
+            evidence = None
+            gates_passed = all(g["passed"] for g in gates.values())
+    else:
+        gates_passed = all(g["passed"] for g in gates.values())
     # 只有真正算出来的维度参与平均：可选维度缺失时不被当成 0 分（那是冤枉 Agent），
     # 也不被当成 1 分（那是白送分）。缺失就不进分母。
     dim_weights = {name: 1.0 for name in dimensions}
@@ -606,6 +638,8 @@ def assemble(
     else:
         mean_dimension = float(np.mean(list(dimensions.values())))
     score = mean_dimension * (1.0 if gates_passed else float(options.get("gate_penalty", 0.5)))
+    if score_cap is not None:
+        score = min(score, float(score_cap))
     score = float(np.clip(score, 0.0, 1.0))
     pass_threshold = float(task.evaluation.pass_threshold or DEFAULT_PASS_THRESHOLD)
     passed = bool(gates_passed and score >= pass_threshold and result.skipped_reason is None)

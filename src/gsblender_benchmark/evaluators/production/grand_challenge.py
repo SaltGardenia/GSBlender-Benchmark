@@ -220,9 +220,9 @@ class ProductionGrandChallengeEvaluator(BaseEvaluator):
             hard_gates.setdefault(f"{stage}_gate", float(metrics[f"{stage}_threshold"]))
         if hard_gates:
             result.metrics["hard_gates"] = hard_gates
+        # 只使用五个正式维度；短名（structural/visual/...）只是 _dimensions 的内部键。
+        # 以前把短名也塞进 dimension_map，assemble 会把同一指标算两次（5 维变 9 维）。
         dimension_map = dict(GRAND_CHALLENGE_DIMENSION_MAP)
-        for key in dims:
-            dimension_map[key.removesuffix("_score")] = key
         out = assemble(result, task, dimension_map=dimension_map, record=record, notes="grand challenge")
         if metrics["part_errors"]:
             # 有子评测器崩溃时不能给出通过结论：分数本身是 0 分计入的，

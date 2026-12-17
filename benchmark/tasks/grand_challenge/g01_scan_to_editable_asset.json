@@ -107,6 +107,16 @@
     "time_limit_s": 480.0,
     "forbidden_tools": [
       "rollback"
+    ],
+    "toolset_profile": "benchmark-24",
+    "budget_policy": "official",
+    "required_capabilities": [
+      "diagnose",
+      "decompose",
+      "repair",
+      "material_edit",
+      "render",
+      "deliver"
     ]
   },
   "expected_output": {
@@ -147,7 +157,15 @@
         "structure",
         "material",
         "deliver"
-      ]
+      ],
+      "evidence": {
+        "mode": "hybrid",
+        "require_asset_change": true,
+        "require_no_protected_change": true,
+        "require_deliverable_protocol": true,
+        "require_stages": true,
+        "require_target_coverage": true
+      }
     }
   },
   "ground_truth": {

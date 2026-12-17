@@ -263,19 +263,61 @@ def boundary_f1(
     tol = max(float(tolerance), 1e-9)
     pa = coords_arr[pred_boundary]
     gb = coords_arr[gt_boundary]
-    diff = pa[:, None, :] - gb[None, :, :]
-    d_pred = np.sqrt(np.sum(diff * diff, axis=2))
-    hits_pred = d_pred.min(axis=1) <= tol
-    hits_gt = d_pred.min(axis=0) <= tol
+    hits_pred = _points_within(pa, gb, tol)
+    hits_gt = _points_within(gb, pa, tol)
     p = float(hits_pred.mean())
     r = float(hits_gt.mean())
     return 0.0 if p + r == 0 else float(2 * p * r / (p + r))
+
+
+def _points_within(query: np.ndarray, reference: np.ndarray, tolerance: float) -> np.ndarray:
+    """返回每个 query 点在 tolerance 内是否存在 reference 点。
+
+    Naive 版本是 ``O(Q*R)`` 的两两距离矩阵；生产资产（≥26 万 Gaussian）的
+    边界点动辄上万，会直接吃掉几 GB 内存。这里按 tolerance 做空间哈希，
+    只检查相邻 27（2D 为 9）个格子；小规模数据仍走精确的向量化路径。
+    """
+    if query.size == 0 or reference.size == 0:
+        return np.zeros(len(query), dtype=bool)
+    if len(query) * len(reference) <= 1_000_000:
+        diff = query[:, None, :] - reference[None, :, :]
+        return np.sqrt(np.sum(diff * diff, axis=2)).min(axis=1) <= tolerance
+
+    # 可选加速：scipy 已安装时用 KD-tree；未安装时下面的空间哈希完全等价。
+    try:
+        from scipy.spatial import cKDTree  # type: ignore
+
+        distances, _ = cKDTree(reference).query(query, k=1, distance_upper_bound=tolerance)
+        return np.isfinite(distances)
+    except ImportError:
+        pass
+
+    cell = max(float(tolerance), 1e-12)
+    cells = np.floor(reference / cell).astype(np.int64)
+    grid: dict[tuple[int, ...], list[np.ndarray]] = {}
+    for key, point in zip(map(tuple, cells), reference):
+        grid.setdefault(key, []).append(point)
+    buckets = {key: np.asarray(points, dtype=np.float64) for key, points in grid.items()}
+    offsets = np.array(list(np.ndindex(*(3,) * reference.shape[1])), dtype=np.int64) - 1
+    hits = np.zeros(len(query), dtype=bool)
+    for i, point in enumerate(query):
+        base = np.floor(point / cell).astype(np.int64)
+        for offset in offsets:
+            bucket = buckets.get(tuple((base + offset).tolist()))
+            if bucket is None:
+                continue
+            if np.any(np.sqrt(np.sum((bucket - point) ** 2, axis=1)) <= tolerance):
+                hits[i] = True
+                break
+    return hits
 
 
 def _region_boundary_points(coords: np.ndarray, labels: np.ndarray, k: int = 8) -> np.ndarray:
     """用 kNN 邻接判定区域边界：邻居中至少一个标签不同的点即为边界点。
 
     标签 0/1 表示「不在区域 / 在区域」，因此边界点就是邻居里混有另一类的点。
+    小数据走精确的稠密 kNN；生产规模（上万点）改用 KD-tree / 空间格，
+    避免构造 ``N×N`` 邻接矩阵（26 万点需要 65 GB）。
     """
     labels = np.asarray(labels).reshape(-1)
     idx = np.arange(labels.shape[0])
@@ -283,12 +325,46 @@ def _region_boundary_points(coords: np.ndarray, labels: np.ndarray, k: int = 8) 
         return np.zeros(0, dtype=np.int64)
     if idx.size <= 3 or coords.shape[1] < 2:
         return idx
-    from ..graph import knn_connectivity  # 延迟导入，避免 metrics <-> graph 循环
+    if idx.size <= 4000:
+        from ..graph import knn_connectivity  # 延迟导入，避免 metrics <-> graph 循环
 
-    adj, _ = knn_connectivity(coords[idx], k=min(k, idx.size - 1))
+        adj, _ = knn_connectivity(coords[idx], k=min(k, idx.size - 1))
+        sub = labels[idx]
+        boundary_flags = np.array([np.any(sub[adj[i]] != sub[i]) for i in range(sub.shape[0])])
+        return idx[boundary_flags]
+
     sub = labels[idx]
-    boundary_flags = np.array([np.any(sub[adj[i]] != sub[i]) for i in range(sub.shape[0])])
-    return idx[boundary_flags]
+    try:
+        from scipy.spatial import cKDTree  # type: ignore
+
+        neighbours = cKDTree(coords[idx]).query(coords[idx], k=min(k, idx.size - 1))[1]
+        boundary_flags = np.any(sub[neighbours] != sub[:, None], axis=1)
+        return idx[boundary_flags]
+    except ImportError:
+        pass
+
+    # 无 scipy 时的近似：按平均间距建空间格，检查相邻格中是否有不同标签。
+    # 边界点只会被“多标”而不会被“漏标”，适合作为大资产上的兜底。
+    xyz = np.asarray(coords[idx], dtype=np.float64)
+    span = np.ptp(xyz, axis=0)
+    volume = float(np.prod(np.maximum(span, 1e-9)))
+    spacing = (volume / max(len(idx), 1)) ** (1.0 / xyz.shape[1])
+    cell = max(spacing * 2.0, 1e-9)
+    keys = np.floor(xyz / cell).astype(np.int64)
+    buckets: dict[tuple[int, ...], list[int]] = {}
+    for point, key in enumerate(map(tuple, keys)):
+        buckets.setdefault(key, []).append(point)
+    offsets = np.array(list(np.ndindex(*(3,) * xyz.shape[1])), dtype=np.int64) - 1
+    flags = np.zeros(len(idx), dtype=bool)
+    for point, key in enumerate(map(tuple, keys)):
+        for offset in offsets:
+            neighbours = buckets.get(tuple((np.asarray(key) + offset).tolist()))
+            if neighbours is None:
+                continue
+            if np.any(sub[neighbours] != sub[point]):
+                flags[point] = True
+                break
+    return idx[flags]
 
 
 @register_metric("selection_boundary_f1")
