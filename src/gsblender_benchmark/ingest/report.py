@@ -34,6 +34,7 @@ class ExternalReport:
     benchmark_status: dict[str, int] = field(default_factory=dict)
     external_status: dict[str, int] = field(default_factory=dict)
     profiles: dict[str, int] = field(default_factory=dict)
+    asset_tiers: dict[str, int] = field(default_factory=dict)
     tokens_in: int = 0
     tokens_out: int = 0
     tool_calls: int = 0
@@ -70,6 +71,7 @@ class ExternalReport:
             "benchmark_status": dict(self.benchmark_status),
             "external_status": dict(self.external_status),
             "profiles": dict(self.profiles),
+            "asset_tiers": dict(self.asset_tiers),
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "tool_calls": self.tool_calls,
@@ -140,6 +142,8 @@ def summarize_external(evaluations: Iterable[ExternalEvaluation]) -> ExternalRep
         report.external_status[estatus] = report.external_status.get(estatus, 0) + 1
         profile = str((data.get("metrics") or {}).get("toolset_profile") or data.get("toolset_profile") or "unknown")
         report.profiles[profile] = report.profiles.get(profile, 0) + 1
+        tier = str(data.get("asset_tier") or "unknown")
+        report.asset_tiers[tier] = report.asset_tiers.get(tier, 0) + 1
         stats = data.get("stats") or {}
         report.tokens_in += int(stats.get("tokens_in") or 0)
         report.tokens_out += int(stats.get("tokens_out") or 0)

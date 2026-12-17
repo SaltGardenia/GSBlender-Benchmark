@@ -398,6 +398,7 @@ def test_external_report_coverage(tmp_path: Path):
     assert report["scoreable"] == 1
     assert report["evaluation_coverage"] == 0.5
     assert report["not_evaluable"] == 1
+    assert report["asset_tiers"] == {"synthetic": 2}
 
 
 def test_assemble_dedupes_same_metric_alias():

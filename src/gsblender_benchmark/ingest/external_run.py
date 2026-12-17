@@ -121,6 +121,7 @@ class ExternalRun:
             "task_id": self.task.task_id,
             "external_status": self.external_status,
             "toolset_profile": self.toolset_profile,
+            "asset_tier": str((self.initial_asset.metadata.extra or {}).get("tier") or "unknown"),
             "budget": effective_budget(self.task, self.toolset_profile),
             "contract_hash": self.contract_hash,
             "evidence_level": self.evidence_level,
